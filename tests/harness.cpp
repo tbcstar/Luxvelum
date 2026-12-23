@@ -3628,6 +3628,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     CheckFogDataBounds(outDir, dataPath);
     fog_data_choice_checks::CheckFogDataFilesAreChosen(outDir, dataPath);
     forever_look_checks::CheckGlowByteRead();
+    forever_look_checks::CheckWorldContrastKeepsShadows();
     forever_look_checks::CheckLookSettings(outDir, FullPath(iniPath));
     water_data_checks::CheckWaterData(outDir, waterDataPath);
     water_settings_checks::CheckWaterSettings(outDir, FullPath(iniPath));
@@ -3653,6 +3654,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         local_light_stabiliser_checks::CheckLocalLightStabiliser();
         twin_light_checks::CheckTwinLights();
         celestial_shadow::CheckTheSmoothedShareOfTheSightLine();
+        celestial_shadow::CheckTheScreenShadowFollowsSlowly();
         client_light_stay_checks::CheckClientLightStay();
     fog_data_choice_checks::CheckClientIntBandReads();
     fog_data_choice_checks::CheckFogDataChoice();
@@ -3750,6 +3752,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     local_light_stabiliser_checks::CheckLocalLightStabiliser();
     twin_light_checks::CheckTwinLights();
     celestial_shadow::CheckTheSmoothedShareOfTheSightLine();
+    celestial_shadow::CheckTheScreenShadowFollowsSlowly();
     client_light_stay_checks::CheckClientLightStay();
     fog_data_choice_checks::CheckClientIntBandReads();
     fog_data_choice_checks::CheckFogDataChoice();
@@ -3768,6 +3771,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     authored_noise::CheckAuthoredNoiseOnTheGpu(h.dev);
     classic_phase::CheckIsotropicSlabSaturation(h.dev);
     march_layers::CheckUnrolledMarchMatchesLoopedMarch(h.dev);
+    celestial_shadow::CheckTheScreenShadowPass(h.dev);
     celestial_shadow::CheckHaloOfAHiddenLight(h.dev);
     local_light_gpu::CheckLocalLightIntegration(h.dev);
     silhouette_quality::CheckSilhouettes(h.dev);

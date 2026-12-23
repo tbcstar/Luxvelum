@@ -392,6 +392,19 @@ slots instead of 1122). One ray from the camera decides for the whole screen. Th
 `0x200112`, and which models they include has not been checked in the game, so trees may not hide the light; only
 loaded terrain counts, and the halo of the fog reflected in water stays.
 
+The owner confirmed the gap in Northshire (2026-12-21): the moon's halo shone over the canopy of a tree a few yards
+away, at any fog quality, so the trace's hit flags leave tree canopies out. The fog therefore also looks at the screen
+around the light when its pixel lies in the viewport: `vf_halo_shadow` takes 32 depth taps in a disc of 4% of the
+viewport height and gives the share of world depth there and the farthest of it. A fog sample nearer than that
+distance takes the larger of the traced and the on-screen share as its halo shadow, so foliage in front of the moon or
+sun flattens the halo in front of it as a ridge does; the on-screen share fades out over the half distance behind it.
+v1.5.1 took nine taps in the march itself and used them at once: a player's video in Ashenvale at night (2026-12-22)
+shows the sky step brighter and darker from one frame to the next as leaves crossed single taps while he ran, and the
+halo jump when the light left the screen. The pass now keeps its result in a 1x1 half-float target and follows each
+frame's observation with a time constant of 0.4 s, or lets the share go over 3 s while the light is off screen; the
+other light, another map or a second without fog takes the new observation at once. The march and the composite read
+the target at `s5`.
+
 **Display dither.** The fog is marched and filtered in 16-bit float and blended in 32-bit float, but the composite
 writes 8-bit codes into the client's back buffer. Where a gradient falls slowly, as in the dark outer halo of the sun
 and the moon, one code spans many pixels (about 11 px at code 40 and 18 px at code 33 in a tester's moon screenshot), so
@@ -432,13 +445,17 @@ codes 25 and 60 in all eight shipped curves) would round the dithered fog into s
 the client's glow, grading at strength 1 without a dither of its own left 0.155 codes rms and about 7 coherent edges per
 curve, with it 0.046 and none.
 
-The world image settings run in the same pass, after the curve and before the dither: contrast first,
-`(c − 0.5)·k + 0.5` with `k = 2^(2·(WorldContrast − 0.5))` (half to twice), then brightness,
-`+ (WorldBrightness − 0.5)·0.5` clamped to 0..1, then gamma, `pow(c, 1/WorldGamma)`. They are the only part of the pass
-that still applies in the ghost view, under water, without a grading key or with `ColorGrading=0`; with neutral values
-and `ColorGrading=0` the pass is not drawn at all. Forever's own sliders also change the interface; Luxvelum changes the
-world viewport only, so menus, bags and the chat keep their colours. The client's own `Gamma` option only takes effect
-in exclusive fullscreen through the swap chain's gamma ramp, which windowed modes ignore.
+The world image settings run in the same pass, after the curve and before the dither: contrast first, a power curve on
+each side of mid grey, `0.5·(c/0.5)^k` below it and `1 − 0.5·((1 − c)/0.5)^k` above it, with `k = 2^(2·(WorldContrast −
+0.5))` (half to twice): its slope at mid grey is `k`, as a straight line's would be, but black and white stay fixed,
+where the straight line `(c − 0.5)·k + 0.5` of v1.5.0 and before clipped every shade below `0.5·(1 − 1/k)` to black
+(below 0.065 at the shipped 0.6, most of a night in the Scarlet Enclave, owner's Death's Breach screenshots of
+2026-12-21); then brightness, `+ (WorldBrightness − 0.5)·0.5` clamped to 0..1, then gamma, `pow(c, 1/WorldGamma)`. They
+are the only part of the pass that still applies in the ghost view, under water, without a grading key or with
+`ColorGrading=0`; with neutral values and `ColorGrading=0` the pass is not drawn at all. Forever's own sliders also
+change the interface; Luxvelum changes the world viewport only, so menus, bags and the chat keep their colours. The
+client's own `Gamma` option only takes effect in exclusive fullscreen through the swap chain's gamma ramp, which
+windowed modes ignore.
 
 On the login, character selection, character creation and loading screens the client draws no world, so the world image
 settings change the whole back buffer at `Present`, before the Luxvelum window, interface included. Those screens are
@@ -488,6 +505,13 @@ had taken the screen's mean colour (`383D46`) while the fog around them was lit 
 (2026-11-22); the screen's line had matched the volumetric opacity at 15 to 100 yd within 0.1. A model behind the
 camera, an attached model, or one past the 256 models a frame keeps the screen's line, and at `LogLevel=2` the
 transparent fog line counts the batches fogged at their model.
+The ray goes to the middle of the model's bounding box, not to its origin, and a model seen from nearer than twice its
+bounding radius leans toward the screen's line, which it keeps from one radius inward. Until v1.5.1 the ray went to
+the origin: the glass of Dalaran's greenhouse flashed bright purple as the camera turned (a player's video and the
+owner's test, 2026-12-23; it stopped with `TransparentFog=0`, not without local lights) where the depth probe read a fog
+opacity of 0.03 to 0.08. With the logged fog, an origin 75 yd to the side and 1 yd ahead of the camera gives the fog of
+75 yd at a planar depth of 1 yd, so the line reaches full fog colour long before glass 38 yd ahead; by the centre the
+glass takes 0.08. That the greenhouse's origin lies so is inferred, not read in the game.
 A point light within 3 yd of the model's origin is left out of its fit: that is the model's own light, like the fire
 a Project Reforged brazier carries. The owner's video of such a brazier in Stormwind (2026-11-25, v1.1.0) showed its
 smoke switching between pink and grey from frame to frame: the ray to the brazier ended in its light's core, so its
@@ -1057,6 +1081,11 @@ Engine notes behind the code:
   00`), as `+0x88` (`0x82E3A2 D9 9E 88 00 00 00`), or a parent's `+0x88` for an attached model. The DLL reads the
   translation row of `+0xB4` (`+0xE4`) as the model's world position and uses it only where its squared distance to
   the camera matches `+0x88` within 2% (at least 1 yd²), so an attached model keeps the screen's line.
+- M2 model bounds. The model's shared data is at `+0x2C` and its file header at `+0x150` of that. `0x82C2C0` builds the
+  model's bounding sphere from them (`0x82C328 8B 5B 2C`, `0x82C33A 8B 83 50 01 00 00 05 A0 00 00 00`): half the sum of
+  the box corners at header `+0xA0` and `+0xAC` (`0x82C34C D9 00 D8 40 0C D9 40 10 D8 40 04 D9 40 14 D8 40 08`) through
+  the matrix at `+0xB4`, and the radius at `+0xB8` times the length of the matrix's first row (`0x82C39C D9 FA D8 89 B8
+  00 00 00`).
 - Opaque M2 order. The opaque M2 pass `0x823CB0` (thiscall on the M2 scene, the pass index `p` on the stack) draws, when
   bit `p` of scene `+0x144` is set (`0x823CC9 85 86 44 01 00 00`), the index list of count `[scene + 0x58 + 16p]` and
   array `[scene + 0x5C + 16p]` over the draw elements at scene `+0x3C` through `0x823130` (`0x823D1F`), and for pass 0 a
@@ -1574,7 +1603,7 @@ choice, also `ClassicPhase=1` and `Temporal=0.97`, which ends the sky dithering 
 | `GlowCompensation` | 1 | Pre-compensate for the client's glow: the fog with `ColorSpace=1`, else only the god rays |
 | `ColorGrading` | 0 | Strength 0..1 of Forever's per-light colour curve over the 3D view; 0 = off |
 | `WorldBrightness` | 0.5 | Brightness of the 3D view, 0..1; 0.5 = unchanged |
-| `WorldContrast` | 0.5 | Contrast of the 3D view around mid grey, 0..1 (half to twice); 0.5 = unchanged |
+| `WorldContrast` | 0.5 | Contrast of the 3D view around mid grey, 0..1 (half to twice), black and white kept; 0.5 = none |
 | `WorldGamma` | 1 | Gamma of the 3D view, 0.3..2.8; above 1 lifts the dark shades, 1 = unchanged |
 | `ScreenImageFollowsWorld` | 1 | 1: login, character and loading screens take the World settings; 0: the Screen ones |
 | `ScreenBrightness` | 0.5 | Brightness of those screens with `ScreenImageFollowsWorld=0`; 0.5 = unchanged |
@@ -1770,6 +1799,20 @@ vertex sampler 0 (`D3DVERTEXTEXTURESAMPLER0`, point sampling, wrapped like the t
 before; the splice declares `dcl_2d s0` right after the version token. The device wrapper binds the map of the bound
 stage-0 texture before every indexed grass draw and unbinds it when another shader is bound. Each surveyed draw logs a
 "grass blades:" line with its blades, the tallest, the texels the map holds and the milliseconds it took.
+
+The client draws all ground clutter with the grass shaders, the skulls and bones on Scourge ground included, and these
+swayed like jelly (a player's report of 2026-12-19 from the Dead Scar; the owner saw something sway at the foot of
+Northshire Abbey on 2026-12-21). A blade that is a solid stays still: fewer than a quarter of its edges, its corners
+joined within 1 mm as above, belong to a single triangle, not counting open edges within the bottom 10% of its height,
+so a stone left open underneath counts (the owner's stone shards at Northshire Abbey, 2026-12-21, which a closed-only
+test of test.4 had missed), and its signed volume, summed over the tetrahedra its triangles span with the corner of its
+bounding box, exceeds 5% of that box. A grass card drawn from both sides closes every edge with its back faces but holds
+no volume, so it still sways. In the Dead Scar the bones are open, curved shapes no different from grass blades, and
+they share one 256×256 texture with the skulls, whose vertices fall on only 36 texels of the weight map, so a skull's
+texels also average in the bones' weights (owner's log of 2026-12-21: 5 to 41 solid parts among 147 to 377 blades per
+draw, while every grass texture there and in Northshire held none). A texture whose surveyed blades are at least 1%
+solid therefore keeps all of its clutter still: its weight map is zero throughout. The "grass blades:" line counts the
+solid parts kept still and says when the whole texture stays still.
 
 v1.4.1 froze the client for about ten seconds after each loading screen (a player's log of 2026-12-07: 48 surveys, one
 every 0.3 to 0.4 s, from 22:00:10 to 22:00:19). The grass vertex and index buffers are dynamic (usage 0x208), and a

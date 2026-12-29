@@ -102,6 +102,7 @@ struct Config
     float waterWaves = 1.0f;
     float waterWind = 2.0f;
     float waterFoam = 1.0f;
+    float waterRiverFoam = 1.0f;
     float waterReflections = 1.0f;
     float waterReflectionWaviness = 0.35f;
     float waterSpecular = 1.0f;
@@ -109,11 +110,14 @@ struct Config
     float waterGlintWidth = 1.0f;
     float waterClarity = 1.0f;
     float waterZoneColors = 0.5f;
+    float waterFlow = 1.0f;
     float waterRipples = 0.5f;
     bool waterClientSplashes = false;
     bool underwaterMedium = true;
-    float underwaterLight = 1.0f;
+    float underwaterDensity = 1.0f;
+    float underwaterBrightness = 1.0f;
     float underwaterSun = 1.0f;
+    bool underwaterBlur = false;
     int waterDebugView = 0;
 };
 

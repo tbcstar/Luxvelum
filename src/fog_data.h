@@ -48,12 +48,13 @@ constexpr int kMaxSphereLights = 3;
 constexpr int kMaxZoneLightNesting = 3;
 constexpr int kMaxBlendedLights = kMaxSphereLights + kMaxZoneLightNesting + 1;
 constexpr int kNoScreenEffectLightSlot = -1;
-constexpr float kZoneLightEdgeFade = 100.0f;
+constexpr float kZoneLightEdgeReach = 50.0f;
 
 struct LightParamsSelection
 {
     float stormBlend = 0.0f;
     int screenEffectSlot = kNoScreenEffectLightSlot;
+    bool underWater = false;
 };
 
 struct AuthoredFog
@@ -95,7 +96,9 @@ public:
 
     static constexpr int kLightParamsSlots = 8;
     static constexpr int kClearSlot = 0;
+    static constexpr int kClearUnderWaterSlot = 1;
     static constexpr int kStormSlot = 2;
+    static constexpr int kStormUnderWaterSlot = 3;
     static constexpr int kDeathSlot = 4;
 
 private:
@@ -142,8 +145,8 @@ private:
         float exponent;
         uint32_t noiseFadeRgb;
         float noiseDirections[kAuthoredNoiseOctaves][3];
-        float noiseColumn27[kAuthoredNoiseOctaves];
-        float noiseColumn28[kAuthoredNoiseOctaves];
+        float noiseSpeeds[kAuthoredNoiseOctaves];
+        float noiseTilesInHundredYards[kAuthoredNoiseOctaves];
         float unmappedToggle;
     };
     struct GradingCurve
@@ -221,7 +224,8 @@ private:
     static AuthoredLayer Unpack(const Layer& layer);
     static AuthoredNoise UnpackNoise(const Layer& layer);
     static ConditionFog BlendConditions(const ConditionFog& a, const ConditionFog& b, float bWeight);
-    static void KeepClearLayersWhereStormHasNoFogKeys(const ConditionFog& clearFog, ConditionFog& stormFog);
+    static void FillMissingLayers(const ConditionFog& source, ConditionFog& fog);
+    ConditionFog MapWideFog(int mapId, float halfMinuteOfDay, const LightParamsSelection& selection) const;
     ConditionFog InterpolateKeys(const Params& params, float halfMinuteOfDay) const;
     GradingBlend InterpolateGrading(const Params& params, float halfMinuteOfDay) const;
     ConditionFog ParamsCondition(const Params* params, float halfMinuteOfDay) const;

@@ -12,6 +12,15 @@ constexpr uintptr_t kOpaqueElementStride = 0x44;
 constexpr uintptr_t kOpaqueElementType = 0x00;
 constexpr uintptr_t kOpaqueElementModel = 0x04;
 constexpr uintptr_t kOpaqueElementGroupSize = 0x1C;
+constexpr uintptr_t kOpaqueElementBatch = 0x28;
+constexpr uint32_t kLastElementTypeWithABatch = 2;
+constexpr uintptr_t kM2BatchMaterialIndex = 0x0A;
+constexpr uintptr_t kM2ModelShared = 0x2C;
+constexpr uintptr_t kM2SharedHeader = 0x150;
+constexpr uintptr_t kM2HeaderMaterials = 0x74;
+constexpr uintptr_t kM2MaterialStride = 4;
+constexpr uintptr_t kM2MaterialBlendMode = 2;
+constexpr uint16_t kAlphaKeyBlendMode = 1;
 constexpr uintptr_t kM2ModelFlags = 0x10;
 constexpr uint32_t kM2ModelLeftOutOfTheList = 0x2000;
 constexpr uintptr_t kM2ModelParent = 0x48;
@@ -37,10 +46,14 @@ struct OpaqueElement
     uint32_t groupSize;
     bool drawn;
     bool character;
+    bool cutout = false;
 };
 
 CharacterLastRefusal SplitCharacterLast(const OpaqueElement* inListOrder, const uint32_t* indices, uint32_t count,
                                         std::vector<uint32_t>& others, std::vector<uint32_t>& character);
+CharacterLastRefusal SplitCutoutsLast(const OpaqueElement* inListOrder, const uint32_t* indices, uint32_t count,
+                                      std::vector<uint32_t>& solids, std::vector<uint32_t>& cutouts);
+std::vector<OpaqueElement> WithoutTheCharacter(const std::vector<OpaqueElement>& elements);
 const char* DescribeCharacterLastRefusal(CharacterLastRefusal refusal);
 
 enum class CharacterModelKind : uint8_t
@@ -73,9 +86,10 @@ private:
 };
 
 bool DescribeOpaqueList(const void* elements, const uint32_t* indices, uint32_t count, CharacterModels& models,
-                        std::vector<OpaqueElement>& out);
+                        bool readsMaterials, std::vector<OpaqueElement>& out);
 
 namespace engine
 {
 bool OpaqueListLayoutMatches(const ClientCodeView& code);
+bool OpaqueMaterialLayoutMatches(const ClientCodeView& code);
 }

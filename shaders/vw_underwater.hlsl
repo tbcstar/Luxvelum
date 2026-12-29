@@ -2,6 +2,7 @@
 #include "vw_constants.hlsli"
 #include "vw_surface.hlsli"
 #include "vw_optics.hlsli"
+#include "vw_reflection.hlsli"
 
 static const float kWaterIndexOfRefraction = 1.333;
 static const float kDeepColumn = 1000;
@@ -13,6 +14,8 @@ static const float kKeptAboveSurface = 3;
 static const float kMinSunRise = 0.05;
 static const float kGrazingUndersideShade = 0.25;
 static const float kUndersideShadeRise = 0.5;
+static const int kZoneFogSteps = 6;
+static const float kOpaqueWater = 1e-3;
 
 float UnderwaterLight()
 {
@@ -66,10 +69,45 @@ float3 MediumRadiance(float3 V)
     return MediumColour(V) * MediumLight(V);
 }
 
+float4 ZoneFogAlong(float3 V, float startHeight, float distance)
+{
+    ReflectedPath path;
+    path.heightPerYard = V.z;
+    path.skyRise = 0;
+    path.cosToLight = dot(V, ToLight());
+    float3 radiance = 0;
+    float transmittance = 1;
+    [loop] for (int s = 0; s < kZoneFogSteps; ++s)
+    {
+        [branch] if (transmittance < kOpaqueWater)
+            break;
+        float2 fraction = float2(s, s + 1) / kZoneFogSteps;
+        path.from = distance * fraction.x * fraction.x;
+        path.to = distance * fraction.y * fraction.y;
+        path.startHeight = startHeight + V.z * path.from;
+        float4 fog = ReflectedPathFog(path);
+        radiance += transmittance * fog.rgb;
+        transmittance *= fog.a;
+    }
+    return float4(radiance, transmittance);
+}
+
 float3 ThroughWater(float3 behind, float3 V, float distance)
 {
+    [branch] if (ReflectionFogActive())
+    {
+        float4 fog = ZoneFogAlong(V, CameraPositionWorld().z, min(distance, ReflectionFogSkyEnd()));
+        return behind * fog.a + fog.rgb;
+    }
     float3 transmittance = exp(-AbsorptionPerYard() * distance);
     return behind * transmittance + (1 - transmittance) * MediumRadiance(V);
+}
+
+float3 DeepWaterRadiance(float3 V, float startHeight)
+{
+    [branch] if (ReflectionFogActive())
+        return ZoneFogAlong(V, startHeight, ReflectionFogSkyEnd()).rgb;
+    return MediumRadiance(V);
 }
 
 WaterPixel SurfaceAbove(float2 pixel, float3 worldRay, float surfaceViewZ)
@@ -78,6 +116,7 @@ WaterPixel SurfaceAbove(float2 pixel, float3 worldRay, float surfaceViewZ)
     w.uv = CopyUv(pixel);
     w.waterZ = surfaceViewZ;
     w.sceneZ = surfaceViewZ;
+    w.groundZ = surfaceViewZ;
     w.position = CameraPositionWorld() + worldRay * surfaceViewZ;
     w.toCamera = normalize(-worldRay);
     w.cameraDistance = surfaceViewZ * length(worldRay);
@@ -104,9 +143,9 @@ float3 SceneAt(float2 uv)
 float3 SurfaceFromBelow(float2 pixel, float3 worldRay, float3 V, float surfaceViewZ)
 {
     WaterPixel w = SurfaceAbove(pixel, worldRay, surfaceViewZ);
-    WaveState waves = SampleWaves(w, float2(0, 0));
+    WaveState waves = SampleWaves(w, FlowAt(w), float2(0, 0));
     float3 N = normalize(float3(-waves.moments.xy * kUnderSurfaceWaviness, 1));
-    float3 reflected = MediumRadiance(reflect(V, -N));
+    float3 reflected = DeepWaterRadiance(reflect(V, -N), w.position.z);
     return reflected * UndersideShade(saturate(dot(V, N)));
 }
 
@@ -129,5 +168,5 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
         colour = ThroughWater(SurfaceFromBelow(pixel, worldRay, V, surfaceViewZ), V, surfaceViewZ * rayLength);
     else
         colour = ThroughWater(SceneAt(uv), V, viewZ * rayLength);
-    return float4(LinearToGamma(colour), 1);
+    return float4(DitheredForDisplay(LinearToGamma(colour), pixel), 1);
 }

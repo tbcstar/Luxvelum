@@ -145,18 +145,23 @@ constexpr DWORD kCharacterLastStatsIntervalMs = 30000;
 
 uintptr_t g_opaqueListDrawTarget = kOpaqueListDraw;
 bool g_characterLastInstalled = false;
+bool g_opaqueMaterialsReadable = false;
+bool g_drawingWorldModels = false;
 
 struct CharacterLastList
 {
     CharacterLastRefusal refusal;
     std::vector<uint32_t> others;
     std::vector<uint32_t> character;
+    std::vector<uint32_t> cutouts;
+    bool cutoutsApart;
 };
 
 struct CharacterLastPass
 {
     CharacterLastList lists[2];
     std::vector<OpaqueElement> described;
+    bool keepsGroundDepth;
 };
 
 struct CharacterLastStats
@@ -171,6 +176,10 @@ struct CharacterLastStats
     unsigned raySourcesTaken;
     unsigned raySourcesSkipped;
     const char* lastRaySourceSkip;
+    unsigned groundDepthsKept;
+    unsigned groundDepthsSkipped;
+    unsigned lastCutouts;
+    unsigned cutoutListsLeft;
     bool firstMoveLogged;
 };
 
@@ -434,6 +443,7 @@ void OnFrameBegin()
                                                      LogEnabled(LogLevel::Debug));
     RefreshCharacterModels();
     ForgetGodRaySourceBeforeTheCharacter(g_worldClient->device());
+    StartWaterFrame(g_worldClient->device());
     ResetTransparentFogFrame();
     if (FogDrawsInPlaceOfStockFog())
         PushStockFogOutOfRange();
@@ -529,6 +539,10 @@ void LogCharacterLastStatsWhenDue()
     VF_LOG_INFO("  god ray source taken before the own character in %u frames, skipped in %u%s%s", s.raySourcesTaken,
                 s.raySourcesSkipped, s.raySourcesSkipped ? ", last because " : "",
                 s.raySourcesSkipped && s.lastRaySourceSkip ? s.lastRaySourceSkip : "");
+    if (s.groundDepthsKept || s.groundDepthsSkipped)
+        VF_LOG_INFO("  depth for the shore foam kept before the plants in %u frames, skipped in %u; last frame drew %u "
+                    "cut-out elements after it; lists whose cut-outs stayed in place: %u",
+                    s.groundDepthsKept, s.groundDepthsSkipped, s.lastCutouts, s.cutoutListsLeft);
     const bool logged = s.firstMoveLogged;
     s = {};
     s.firstMoveLogged = logged;
@@ -1056,18 +1070,61 @@ void FailTransparentFog()
     DisarmTransparentFog();
 }
 
+void FailWater();
+int WaterGuardFilter(unsigned code, const char* where);
+
+bool GroundDepthWanted()
+{
+    return g_drawingWorldModels && !g_failed && !g_waterFailed && !LuxvelumSwitchedOff() &&
+           GlobalConfig().Get().water && WaterWantsGroundDepth(g_worldClient->device());
+}
+
+bool HidesWeatherUnderWater()
+{
+    return !g_failed && !LuxvelumSwitchedOff() && GlobalConfig().Get().underwaterMedium;
+}
+
+bool GodRaySourceWanted()
+{
+    return GlobalConfig().Get().godRays > 0.0f;
+}
+
 bool CharacterLastWanted()
 {
-    return g_characterLastInstalled && !g_failed && !LuxvelumSwitchedOff() && GlobalConfig().Get().godRays > 0.0f &&
-           g_characterModels.FocusReadable();
+    return g_characterLastInstalled && !g_failed && !LuxvelumSwitchedOff() && g_characterModels.FocusReadable() &&
+           (GodRaySourceWanted() || g_characterLastPass.keepsGroundDepth);
+}
+
+void SetCutoutsApart(const uint32_t* indices, uint32_t count, CharacterLastList& list)
+{
+    const bool withoutTheCharacter = list.refusal == CharacterLastRefusal::None;
+    const std::vector<OpaqueElement> remaining =
+        withoutTheCharacter ? WithoutTheCharacter(g_characterLastPass.described) : g_characterLastPass.described;
+    const uint32_t* const remainingIndices = withoutTheCharacter ? list.others.data() : indices;
+    const uint32_t remainingCount = withoutTheCharacter ? static_cast<uint32_t>(list.others.size()) : count;
+    std::vector<uint32_t> solids;
+    const CharacterLastRefusal refusal =
+        SplitCutoutsLast(remaining.data(), remainingIndices, remainingCount, solids, list.cutouts);
+    list.cutoutsApart = refusal == CharacterLastRefusal::None;
+    if (list.cutoutsApart)
+        list.others = std::move(solids);
+    else if (refusal != CharacterLastRefusal::NoCharacterElements)
+        ++g_characterLastStats.cutoutListsLeft;
 }
 
 CharacterLastRefusal PlanCharacterLast(const void* elements, const uint32_t* indices, uint32_t count,
                                        CharacterLastList& list)
 {
-    if (!DescribeOpaqueList(elements, indices, count, g_characterModels, g_characterLastPass.described))
+    const bool setsCutoutsApart = g_characterLastPass.keepsGroundDepth && g_opaqueMaterialsReadable;
+    if (!DescribeOpaqueList(elements, indices, count, g_characterModels, setsCutoutsApart,
+                            g_characterLastPass.described))
         return CharacterLastRefusal::UnreadableElement;
-    return SplitCharacterLast(g_characterLastPass.described.data(), indices, count, list.others, list.character);
+    list.refusal = CharacterLastWanted() ? SplitCharacterLast(g_characterLastPass.described.data(), indices, count,
+                                                              list.others, list.character)
+                                         : CharacterLastRefusal::NoCharacterElements;
+    if (setsCutoutsApart)
+        SetCutoutsApart(indices, count, list);
+    return list.refusal;
 }
 
 CharacterLastRefusal PlanCharacterLastGuarded(const void* elements, const uint32_t* indices, uint32_t count,
@@ -1088,8 +1145,13 @@ void PlanOpaqueList(int list, const void* elements, const uint32_t* indices, uin
     CharacterLastList& planned = g_characterLastPass.lists[list];
     planned.others.clear();
     planned.character.clear();
-    planned.refusal = CharacterLastWanted() ? PlanCharacterLastGuarded(elements, indices, count, planned)
-                                            : CharacterLastRefusal::NoCharacterElements;
+    planned.cutouts.clear();
+    planned.cutoutsApart = false;
+    planned.refusal = CharacterLastWanted() || g_characterLastPass.keepsGroundDepth
+                          ? PlanCharacterLastGuarded(elements, indices, count, planned)
+                          : CharacterLastRefusal::NoCharacterElements;
+    if (planned.refusal == CharacterLastRefusal::UnreadableElement)
+        planned.cutoutsApart = false;
     if (planned.refusal != CharacterLastRefusal::None)
         ++g_characterLastStats.refusals[static_cast<int>(planned.refusal)];
 }
@@ -1107,7 +1169,7 @@ bool HoldsNoCharacter(const CharacterLastList& list)
 void DrawPlannedOthers(OpaqueListDrawFn draw, void* state, const void* elements, const uint32_t* indices,
                        uint32_t count, const CharacterLastList& list)
 {
-    if (Moved(list))
+    if (Moved(list) || list.cutoutsApart)
         draw(state, kOpaquePass, elements, list.others.data(), static_cast<uint32_t>(list.others.size()));
     else
         draw(state, kOpaquePass, elements, indices, count);
@@ -1148,8 +1210,34 @@ void OnTheOwnCharacterAboutToBeDrawn(bool wholly)
 {
     NoteCharacterLast(wholly);
     g_drawOrderSurvey.EnterStage(DrawStage::OpaqueModelsAfterTheSplit);
-    if (wholly)
+    if (wholly && GodRaySourceWanted())
         TakeGodRaySourceBeforeTheOwnCharacter();
+}
+
+void DrawCutouts(OpaqueListDrawFn draw, void* state, const void* elements)
+{
+    unsigned drawn = 0;
+    for (const CharacterLastList& list : g_characterLastPass.lists)
+    {
+        if (!list.cutoutsApart)
+            continue;
+        draw(state, kOpaquePass, elements, list.cutouts.data(), static_cast<uint32_t>(list.cutouts.size()));
+        drawn += static_cast<unsigned>(list.cutouts.size());
+    }
+    g_characterLastStats.lastCutouts = drawn;
+}
+
+void KeepGroundDepthBeforeThePlants()
+{
+    __try
+    {
+        const bool kept = KeepWaterGroundDepth(g_worldClient->device());
+        ++(kept ? g_characterLastStats.groundDepthsKept : g_characterLastStats.groundDepthsSkipped);
+    }
+    __except (WaterGuardFilter(GetExceptionCode(), "ground depth copy"))
+    {
+        FailWater();
+    }
 }
 
 void DrawOpaqueList(void* state, uint32_t pass, const void* elements, const uint32_t* indices, uint32_t count,
@@ -1165,11 +1253,17 @@ void DrawOpaqueList(void* state, uint32_t pass, const void* elements, const uint
     {
         ++g_characterLastStats.passes;
         RefreshCharacterModels();
+        g_characterLastPass.keepsGroundDepth = GroundDepthWanted();
     }
     PlanOpaqueList(list, elements, indices, count);
     DrawPlannedOthers(draw, state, elements, indices, count, g_characterLastPass.lists[list]);
     if (list == 0)
         return;
+    if (g_characterLastPass.keepsGroundDepth)
+    {
+        KeepGroundDepthBeforeThePlants();
+        DrawCutouts(draw, state, elements);
+    }
     const CharacterLastList& first = g_characterLastPass.lists[0];
     const CharacterLastList& second = g_characterLastPass.lists[1];
     if (!Moved(first) && !Moved(second))
@@ -1710,8 +1804,14 @@ extern "C" void __cdecl vf_draw_opaque_list(void* state, uint32_t pass, const vo
     DrawOpaqueList(state, pass, elements, indices, count, list);
 }
 
+extern "C" void __cdecl vf_on_opaque_begin()
+{
+    g_drawingWorldModels = true;
+}
+
 extern "C" void __cdecl vf_on_opaque_done()
 {
+    g_drawingWorldModels = false;
     __try
     {
         OnOpaqueDone();
@@ -1752,6 +1852,9 @@ __declspec(naked) static void WorldRenderThunk()
 __declspec(naked) static void OpaqueM2PassThunk()
 {
     __asm {
+        pushad
+        call vf_on_opaque_begin
+        popad
         push dword ptr [esp + 4]
         call dword ptr [g_opaqueM2PassTarget]
         pushad
@@ -1891,6 +1994,12 @@ __declspec(naked) static void ScreenEffectsThunk()
         popad
         jmp dword ptr [g_screenEffectsTarget]
     }
+}
+
+static void __cdecl UnderwaterWeatherThunk()
+{
+    if (!HidesWeatherUnderWater())
+        reinterpret_cast<void(__cdecl*)()>(engine::kWeatherDrawTarget)();
 }
 
 __declspec(naked) static void WaterPassThunk()
@@ -2175,9 +2284,28 @@ void InstallCharacterLastHooks()
     if (!SitesHoldTheClientCalls(sites, "opaque M2 list") || !PatchCallSites(sites))
         return;
     g_characterLastInstalled = true;
+    g_opaqueMaterialsReadable = engine::OpaqueMaterialLayoutMatches({});
+    if (!g_opaqueMaterialsReadable)
+        VF_LOG_ERROR("the client's M2 material reads differ from the 12340 client; water foams around plants that are "
+                     "models");
     VF_LOG_INFO("opaque M2 list hooks installed at 0x%08X and 0x%08X; the own character is drawn last while god rays "
-                "are on",
+                "or water are on",
                 static_cast<unsigned>(kOpaqueFirstListSite), static_cast<unsigned>(kOpaqueSecondListSite));
+}
+
+void InstallUnderwaterWeatherHook()
+{
+    if (!SiteMatches(engine::kUnderwaterWeatherSite, engine::kWeatherDrawTarget) ||
+        !PatchCallSite(engine::kUnderwaterWeatherSite, engine::kWeatherDrawTarget,
+                       reinterpret_cast<const void*>(&UnderwaterWeatherThunk)))
+    {
+        VF_LOG_ERROR("under-water weather hook not installed: the client's call at 0x%08X differs from the 12340 "
+                     "client; rain and snow are drawn under water",
+                     static_cast<unsigned>(engine::kUnderwaterWeatherSite));
+        return;
+    }
+    VF_LOG_INFO("under-water weather hook installed at 0x%08X",
+                static_cast<unsigned>(engine::kUnderwaterWeatherSite));
 }
 
 bool InstallTransparentFogHooks()

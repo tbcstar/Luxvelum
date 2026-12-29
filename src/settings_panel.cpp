@@ -40,7 +40,7 @@ const char* const kWaterQualityNames[] = {"Low: 128 waves, sky reflections only"
                                           "Medium: 256 waves, scene reflections",
                                           "High: 256 waves, finer scene reflections"};
 const char* const kWaterDebugViewNames[] = {"Off",        "Normals",      "Foam",   "Transmittance",
-                                           "Reflection", "Liquid class", "Ripples"};
+                                           "Reflection", "Liquid class", "Ripples", "River flow"};
 
 template <int N>
 bool Choice(const char* label, int& value, int first, const char* const (&names)[N], const char* help)
@@ -536,7 +536,10 @@ bool DrawWater(Config& c)
     changed |= Slider("Waves", c.waterWaves, 0.0f, 2.0f, "%.2f", "Wave height, 0 = flat water");
     changed |= Slider("Wind", c.waterWind, 0.5f, 10.0f, "%.2f",
                       "Wind that drives the waves; stronger wind makes longer, rougher waves");
-    changed |= Slider("Foam", c.waterFoam, 0.0f, 2.0f, "%.2f", "Foam on wave crests and along shores, 0 = none");
+    changed |= Slider("Sea foam", c.waterFoam, 0.0f, 2.0f, "%.2f",
+                      "Foam on the sea's wave crests and along its shores, 0 = none");
+    changed |= Slider("River foam", c.waterRiverFoam, 0.0f, 4.0f, "%.2f",
+                      "Foam along the banks and in the rapids of rivers, and in lakes, 0 = none");
     changed |= Slider("Reflections", c.waterReflections, 0.0f, 2.0f, "%.2f",
                       "Reflections of the sky and the scene, 0 = none");
     changed |= Slider("Reflection waviness", c.waterReflectionWaviness, 0.0f, 1.0f, "%.2f",
@@ -553,18 +556,25 @@ bool DrawWater(Config& c)
     changed |= Slider("Clarity", c.waterClarity, 0.25f, 4.0f, "%.2f",
                       "How far you see into the water; larger is clearer", ImGuiSliderFlags_Logarithmic);
     changed |= Toggle("Water under water", c.underwaterMedium,
-                      "While the camera is under water, the water itself is drawn as a medium that absorbs and "
-                      "scatters the light, with the colours of the modern water, in place of the client's fog under "
-                      "water and of Fog under water");
-    changed |= Slider("Light under water", c.underwaterLight, 0.0f, 8.0f, "%.2f",
-                      "How much sun, moon and sky light the water scatters around you under water, 1 = the modern "
-                      "water's own");
+                      "While the camera is under water, the water is drawn with the colour and density the modern "
+                      "client gives it in each zone and at each time of day, in place of the client's fog under "
+                      "water and of Fog under water, and rain and snow stay above the surface");
+    changed |= Slider("Density under water", c.underwaterDensity, 0.0f, 4.0f, "%.2f",
+                      "How thick the water around you is: lower lets you see farther. 1 = as in the modern client");
+    changed |= Slider("Brightness under water", c.underwaterBrightness, 0.0f, 4.0f, "%.2f",
+                      "How bright the water around you is. 1 = as in the modern client");
     changed |= Slider("Sun under water", c.underwaterSun, 0.0f, 4.0f, "%.2f",
-                      "How bright the glow around the sun or moon is under water, on top of Light under water; it "
-                      "fades as you dive deeper. 0 = no glow");
+                      "How strongly the sun or moon lights the water around you, on top of Brightness under water. "
+                      "1 = as in the modern client, 0 = no glow");
+    changed |= Toggle("Client's blur under water", c.underwaterBlur,
+                      "Keep the blur the old client lays over the screen while the camera is under water; the modern "
+                      "client has none");
     changed |= Slider("Zone colours", c.waterZoneColors, 0.0f, 1.0f, "%.2f",
                       "How much the zone's own water colours from the client's lights tint the water, 0 = the modern "
                       "colours only");
+    changed |= Slider("River flow", c.waterFlow, 0.0f, 2.0f, "%.2f",
+                      "How fast the rivers of Kalimdor and the Eastern Kingdoms flow, with rougher waves and foam where "
+                      "the water runs fast. 1 = as in the modern client, 0 = still rivers");
     changed |= Slider("Ripples", c.waterRipples, 0.0f, 2.0f, "%.2f",
                       "Wakes of players, creatures, pets and mounts in the water: a thin V behind a unit that runs or "
                       "swims, one ring as it starts or stops, a calm surface while it stands. 0.5 = default, 0 = none");

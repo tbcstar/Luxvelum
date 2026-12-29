@@ -4,8 +4,8 @@ Atmospheric Immersion for Project Reforged — WoW 3.3.5.
 
 Luxvelum is a fork of [CoAVolFog](https://github.com/jealous-sound/coa-vfog): volumetric fog and modern water for the
 Ascension/CoA 3.3.5a (build 12340) Direct3D 9 client. It installs as `Luxvelum.dll` next to `Wow.exe`, its settings
-`WTF\Luxvelum.ini` and its data `Data\Luxvelum\fogdata.bin`, `Data\Luxvelum\waterdata.bin` and
-`Data\Luxvelum\zones.ini`, and writes
+`WTF\Luxvelum.ini` and its data `Data\Luxvelum\fogdata.bin`, `Data\Luxvelum\waterdata.bin`,
+`Data\Luxvelum\waterflow.bin`, `Data\Luxvelum\watertypes.bin` and `Data\Luxvelum\zones.ini`, and writes
 `Logs\Luxvelum.log` (`CoAVolFog.*` before TEST Build-24-11, `Luxveil.*` in TEST Build-24-11 and 24-12, all next to
 `Wow.exe` in earlier packages); without a `WTF\Luxvelum.ini` it takes over an existing `Luxvelum.ini` next to `Wow.exe`,
 else `Luxveil.ini` or `CoAVolFog.ini`.
@@ -75,11 +75,13 @@ fog lights that flickered or went out:
 - **Modern water** on lakes, rivers, the sea and indoor pools: FFT waves from Forever's wave tiles, refraction,
   depth absorption and in-scattering, foam on wave crests, along shores and in shallow water, a sun or moon glint,
   and reflections of the scene with the sky as a fallback. The zone's own water colours can tint it
-  (`WaterZoneColors`). Magma, slime and custom non-water liquids keep the client's look.
-- **Water under water** (`UnderwaterMedium`): with the camera in a lake, river, the sea or an indoor pool, the water
-  itself absorbs the scene with distance and scatters the sun, moon and sky light in its place, with the colours of
-  that liquid's modern water (`UnderwaterLight`, the glow around the sun or moon `UnderwaterSun`), and the surface
-  seen from below moves with its waves, a mirror of the water below that darkens at grazing angles.
+  (`WaterZoneColors`). The rivers of Kalimdor and the Eastern Kingdoms flow downstream, rougher and foaming where they
+  run fast (`WaterFlow`). Magma, slime and custom non-water liquids keep the client's look.
+- **Water under water** (`UnderwaterMedium`): with the camera in a lake, river, the sea or an indoor pool, the scene
+  fades with distance into the water, which has the colour and density WoW Forever gives it in each zone and at each
+  time of day (`UnderwaterDensity`, `UnderwaterBrightness`, `UnderwaterSun`). The surface seen from below moves with
+  its waves, a mirror of the water below that darkens at grazing angles. Rain and snow stay above the surface, and the
+  old client's screen blur is left out (`UnderwaterBlur`).
   Players, creatures, pets and mounts that wade or swim drag a V-shaped wake and stir the water as they start and
   stop (`WaterRipples`), in place of the client's flat splash and wake sprites (`WaterClientSplashes`).
 - **Multisampling**: the game's Multisampling option is kept where the DLL can copy the multisampled depth
@@ -350,9 +352,9 @@ model it draws, or the model at the end of its parents (model `+0x48`, at most f
 the camera focus; the survey uses the same test, so the staff counts as attached. A list stays as the client built it
 when an instanced group (type 2, which draws the next `+0x1C` indices as one) mixes the character with other models,
 when an element of type 4, which may merge with the next ones of its type, would meet another of that type or touch the
-character's, or when an element cannot be read. The split runs only with god rays on and a readable focus; the survey
-names the character's runs after it as `opaque M2 pass after the split`, and every 30 seconds the log counts the passes
-drawn so, the elements and models moved and the lists left as built. That build changes nothing on screen: the ray
+character's, or when an element cannot be read. The split runs only with god rays or water on and a readable focus; the
+survey names the character's runs after it as `opaque M2 pass after the split`, and every 30 seconds the log counts the
+passes drawn so, the elements and models moved and the lists left as built. That build changes nothing on screen: the ray
 source is still taken after the world, and the next step takes it at the split.
 The owner's log of test build 28 (2026-12-02) showed the own character drawn last in every opaque pass that held it, 26
 of its batches from one root and one attached model (the staff) after 194 to 296 others, with no list left as built for
@@ -529,25 +531,47 @@ wrongly fogged.
 
 **Water under water.** Under water the client keeps the day/night fog and lighting of the place: `[0xCD8794]` holds the
 LiquidType id of the camera's liquid (`0x790A58 A3 94 87 CD 00`, compared against the LiquidType id range at
-`0x7909F3`-`0x790A0E`), and the light blend `0x7F3230` uses that liquid's own `LightID` (`+0x28`, `0x7F3280 39 7B 28`)
-only while `[0xD39008]` is set (`0x7F3286`). The owner's log of 2026-12-09 shows the stock fog under water equal to the
+`0x7909F3`-`0x790A0E`), and the light blend `0x7F3230` uses that liquid's own `LightID` (`+0x28`, `0x7F3280 39 7B 28`),
+which only magma and slime have. The owner's log of 2026-12-09 shows the stock fog under water equal to the
 fog above (Loch Modan `FF060E1C` from 104 to 661 yd, Sunstrider Isle `FF161626` from 64 to 1057 yd). The screen effect
 blurs a third of the screen while the camera is in liquid (`0x4F8807 C6 45 FF 54`). So at night the scene under water
 was nearly black (Ashenvale), and `Underwater=1` drew the fog of the air, so a lake looked like air with no surface
-above. WoW Forever draws the water as a medium. With `UnderwaterMedium=1` the fog of the air is not drawn under water,
-whatever `Underwater` says, and after the world the water renderer copies the scene and its depth and draws one
-full-screen pass (`vw_underwater.hlsl`): the stock fog is undone with the frame's stock fog colour and range, as on the
-surface, then each pixel keeps `exp(-absorption · d)` of the scene, d its distance in yards, and takes `(1 −
-transmittance)` of the medium's colour, from the preset's bottom scattering colour looking down to its top colour
-looking up, lit by the sky light and the sun or moon through the surface, times `UnderwaterLight`. The sun or moon
-shines along its refracted direction (its horizontal part divided by n = 1.333), dimmed by `exp(-absorption · depth /
-cos)` over the water above the camera, with the preset's phase capped at 6 times the isotropic light and scaled by
-`UnderwaterSun`, so its glow no longer floods the view while the sky light stays. The absorption, colours, phase,
-`WaterClarity` and `WaterZoneColors` are those of the modern water of the camera's liquid: its LiquidType id indexes the
-liquid settings bank (`[0xD43B1C]`), whose entry is classified as the water draws are; when that fails, the class most
-drawn in the frame's liquid pass, which the client still runs under water for the surface it sees from below, and the
-last class seen stays (a lake until one is). Each dive logs `under water: the <class> medium is drawn` with the stock
-fog, and skips are logged as `under water: the water medium was skipped`.
+above. With `UnderwaterMedium=1` the fog of the air is not drawn under water, whatever `Underwater` says, and after the
+world the water renderer copies the scene and its depth and draws one full-screen pass (`vw_underwater.hlsl`): the stock
+fog is undone with the frame's stock fog colour and range, as on the surface, then each pixel is seen through the water
+up to it.
+
+WoW Forever has no separate medium for that. With the camera in liquid it evaluates its volumetric fog from the light
+params in slot 1 of each light (slot 3 in a storm) instead of slot 0 (and 2), and nothing of the water material but the
+surface's own absorption is used below it. Those params are in `fogdata.bin`: most lights hold a fog for their water,
+5 to 13 times as dense as their air's near the ground in the zones compared, green in Loch Modan, teal in the Wetlands,
+brown in the Swamp of Sorrows, thin in Dun Morogh, and it follows the time of day. `FogData::Resolve` takes these slots
+with `LightParamsSelection::underWater`, with the light blend of the air. 50 of the 211 lights of the Eastern Kingdoms
+and Kalimdor point at old light params without fog; Forever draws none there, while the DLL gives them the underwater
+fog of their map's own light, so no lake is left without water. The pass walks each ray in six steps, growing with
+distance, through the closed form the fog of reflections uses, with the noise at its mean. The fog settings of the air
+do not apply: `UnderwaterDensity` scales the density, `UnderwaterBrightness` the colour and `UnderwaterSun` the light of
+the sun or moon in it. On maps without such data (the Classic dungeons, custom maps, `DataMode=0`) the pass keeps the
+medium of builds up to v1.5.2, made from the surface material of the camera's liquid: `exp(-absorption · d)` of the
+scene and `(1 − transmittance)` of the scattering colour, lit by the sky and the sun through the surface, at 2.45 times
+the light and half the sun glow, the owner's settings of then. That medium was drawn everywhere before 2026-12-26, a
+guess from the material that gave every lake of a type the same colour.
+
+The class of the camera's liquid, for the waves of the surface above and for that medium, comes from its LiquidType id,
+which indexes the liquid settings bank (`[0xD43B1C]`), whose entry is classified as the water draws are; when that
+fails, the class most drawn in the frame's liquid pass, which the client still runs under water for the surface it sees
+from below, and the last class seen stays (a lake until one is). Each dive logs `under water: the <class> medium is
+drawn` with the stock fog, `under water: fog of light <id>` names the strongest light and its densities, and skips are
+logged as `under water: the water medium was skipped`.
+
+Three smaller parts follow Forever as well. The colour grading takes the curve of the same underwater params, where it
+was off under water before. The glow composite's blur, a third of the screen while the camera is in liquid, is zeroed in
+the pass colour the client has just written (only while it holds the client's own 0x54, so a drunk character's stronger
+blur stays; `UnderwaterBlur=1` keeps it): Forever's under-water passes hold no blur. And the client's weather call of
+the under-water branch is skipped, since Forever hides rain and snow below the surface. Forever ships shaders for caustics
+and sun shafts under water, but no setting of its client reaches them, and it darkens the screen's edges by a mask
+texture and up to a hundredth per yard of depth, which the DLL leaves out for want of the texture. The darkening of the
+fog and of the lights with depth in the ocean needs nothing: the 3.3.5 client has it (see Under-water light).
 
 The surface seen from below comes from the camera's depth under it: `0x7909B9`-`0x7909C2` (`D9 45 F8 D8 25 64 8F CD 00
 D9 1D 90 87 CD 00`) stores the liquid level the client found at the camera minus the camera height (`0xCD8F64`, the z of
@@ -575,6 +599,32 @@ yields slopes, slope variance and a persistent foam state per tile. The shading 
 (Beer–Lambert absorption, Henyey–Greenstein in-scattering, the EnvBRDF reflection weight, foam compositing); its
 unknown sun lookup table is replaced by a GGX lobe and its reflection probe by a screen-space march against the
 pre-water copies. Frames without queued water skip the pass entirely.
+
+**Light in the water.** In-scattering is `(direct·n + Float[5]·surrounding)·colour·(1 − T)`. `direct` is the sun's phase
+term, weighed by `Float[3]·(N·V)² + Float[4]` times the waves' slope, plus the oxygen of breaking waves; `surrounding`
+is the sun over 4π, fading with distance, plus 14/15 of the sky's mean colour; `n` keeps the weights from exceeding one.
+Before 2026-12-26 the sky's light was divided by 4π as well, and the Fresnel loss of the sun dimmed the reflection
+instead of the water and foam under it.
+
+**Foam light.** Foam is lit as the client lights a white surface: its ambient light plus its direct light by the
+foam's diffuse term, added in display space and clamped at white. Forever's pass blends from the ambient to the direct
+light instead, so foam in full sun took the colour of the direct light alone. In Westfall at noon (the owner's log of
+2026-12-26: direct `A89466`, ambient `427AA2`) that made white foam tan, and it looked like dirt on the sea bed; the
+sum is `EAFFFF`.
+
+**Foam and plants.** Shore foam and the foam of shallow water grow where little water stands before what lies behind the
+surface. Read from the finished scene, that is also every reed and grass blade in the water: the owner's Loch Modan
+screenshots of 2026-12-26 showed straight foam outlines around the polygons of the reeds. So in the world's opaque M2
+pass the DLL draws the solid elements first, then keeps a copy of the depth, then draws the alpha-keyed elements (reeds,
+leaves, fences, nets) and the own character; the client draws its grass after that pass. The copy goes into the second
+channel of the water depth's `G32R32F` texture, since the shading pass already uses all 16 samplers, as the device depth
+the client wrote. The foam and the damping of the waves near the shore measure the water down to the ground of that
+copy: terrain, map objects, rocks, piers and the solid parts of models. Refraction, absorption, the soft waterline and
+reflections still use the finished scene. The copy is taken only while water was shaded in the last frames; without it,
+as in the first frame of water in view, where the format is missing or where the list hooks are not installed, foam
+gathers against the finished scene as before. A list whose cut-outs lie between merging elements keeps them in place.
+Forever's intersection foam reads its opaque depth prepass; whether grass is in it is not known. `Luxvelum.log` counts
+the frames with a copy, the cut-out elements drawn after it and the copy's GPU time (`water ground depth`).
 
 **Reflection rays.** The reflection ray leaves the surface along a normal whose wave slope is scaled by
 `WaterReflectionWaviness` (shipped 0.35), while the Fresnel weight, the roughness and the sun's glint keep the full
@@ -662,8 +712,8 @@ python tools/convert_classic_fog.py <kit folder or zip> --placements data/fogdat
 
 The converter keeps the fog rows the Classic client selects (flag bit 3) at their layer index (0–2). At run
 time the DLL blends the Classic lights around the camera: spheres at full weight inside the falloff start and
-linear to the falloff end, the rest to the zone light whose outline holds the camera (fading in over 100 yd,
-innermost outline on top), and otherwise to the map's global light. Each light uses the condition slot the
+linear to the falloff end, the rest to the zone light whose outline holds the camera (fading in from 50 yd outside
+the outline to 50 yd inside, innermost outline on top), and otherwise to the map's global light. Each light uses the condition slot the
 client uses for its stock lighting: the slot a screen effect forces (the ghost effect forces slot 4, death),
 otherwise clear weather (slot 0) blended toward storm (slot 2) by the client's storm weight. The two time keys
 around the current time are interpolated and layers are paired by their Classic layer index. Storm light params
@@ -770,7 +820,7 @@ every 50 yd at an estimated ground height (+5 yd), at 18:00 in clear weather, th
 lights), Sholazar Basin 7.5% (100%) and Borean Tundra 4.7% (99.3%), while Icecrown (96.4%, from 96.6%), the Storm Peaks
 (99.8%), Dragonblight (99.7%, from 100%), the Howling Fjord (96.2%, from 96.4%) and Wintergrasp (98.7%, from 100%) stay
 sunless and Outland is unchanged. These shares are an offline estimate over zones labelled by the overlay boxes, not a
-measurement in the game.
+measurement in the game, taken before the outlines' fade moved to 50 yd on each side.
 
 `OutlandDensity` and `NorthrendDensity` start at 0.15 when the key is missing, as the fog read as too strong there in
 play (the shipped INI sets 0.5 and 0.7), and `OutlandClassicFog=0` or `NorthrendClassicFog=0` brings back the derived
@@ -804,7 +854,13 @@ It is off when the key is missing (`ClassicNoise=0`), as a tester judged the sto
 shipped INI turns it on (`ClassicNoise=1`) since it took another tester's settings (2026-11-16). Alpha is the share
 of a layer's blend weight that carries noise, and each octave scrolls as a phase in tiles, so a
 blend that changes the tile size scales the pattern about the camera. The modern `t_perlinNoise3D` is not in the kit;
-the volume here is a 64³ tileable Perlin noise built at load. The water's reflection fog and the far-clip check take a
+the volume here is a 64³ tileable gradient noise built at load, five lattice cells to a tile as Forever's 32³ volume
+has (`(pnoise + 1)·127.5`, period 5.0142), where it had three detail layers on four cells until v1.5.2. Its mips keep
+the mean and lose the patches, and each march step samples the mip whose texel covers half the step: the patches of the
+corrected columns are tens of yards wide, less than a long step, and one point sample per step then flickered between
+dense and clear. In an offline march of 16 steps through 600 yd of the Plaguelands' noise the opacity jittered by 0.055
+from frame to frame, more than the patches themselves showed (0.023), and by 0.011 with the mips; at half a footprint
+the first 150 yd keep four fifths of their patches. The water's reflection fog and the far-clip check take a
 noisy layer at its mean. A march at the mean is more opaque than the noisy march on average: each long far step takes
 the noise of one point, the curve is nearly binary, and transmittance averaged over dense and clear patches lets more
 light through than a uniform half density. The lit composites once marched silhouettes that every low-resolution tap
@@ -822,9 +878,15 @@ so that the noise cannot turn the jitter into shimmer on every other row (inferr
 
 `fogdata.bin` format 5 holds the lights, the light params they reference (with `LightParams.Glow`), the fog keys (with a
 grading curve index), the layers, the zone lights and their outlines, the grading curves and the band probes; format 4
-is the same without the probes, and the loader rejects any other format. The layer noise columns are inferred
-(`FogData::UnpackNoise`): c4 the fade colour, c16–18 and c19–21 the octaves' scroll directions, c27[i] octave i's tile
-in hundreds of yards, c28[i] its drift in yd/s; c24 is carried raw and unused. `LightData.ColorGradingFileDataID` names
+is the same without the probes, and the loader rejects any other format. The layer noise columns
+(`FogData::UnpackNoise`) are c4 the fade colour, c16–18 and c19–21 the octaves' scroll directions, c27[i] octave i's
+speed, by which its direction is multiplied to give yd/s, and c28[i] its tile in hundreds of yards; c24 is carried raw
+and unused. c27 and c28 were read the other way round, as CoAVolFog had them, until v1.5.2. The modern client's layer
+packer has `velocity = direction·F027` and `scale = 1/(100·F028)`, and the values agree: the swap made storm patches up
+to thousands of yards wide, while read rightly the Eastern Plaguelands' ground fog has tiles of 50 and 100 yd drifting
+at 4.2 and 1.4 yd/s. The packer also folds the noise amount as `(w − 0.5)/0.5` of the layer's weight for the three
+heaviest layers, where the blend here keeps the share of the weight that carries noise.
+`LightData.ColorGradingFileDataID` names
 a 32³ LUT; every LUT placed lights reach applies one curve alike to R, G and B, so the file keeps 32 codes per LUT and
 the converter fails otherwise (`DarkerColorGradingFileDataID` is left out). The curve is interpolated between the
 nearest keys that set one, wrapping past midnight (inferred). Glow and grading blend like the fog, on every map with a
@@ -867,14 +929,67 @@ SHA-256 manifest) into `data/waterdata.bin`:
 python tools/convert_forever_water.py <kit folder or zip> data/waterdata.bin
 ```
 
-It holds four presets (Forever liquids 1240 generic lake, 1288 generic river, 1250 generic ocean, 1290 WMO interior),
-their seven FFT tiles and six foam masks (1024², full mip chain, alpha as 8-bit coverage with a fitted linear
-colour). Forever's CPU packing of the table fields into its GPU structure is not in the kit, so the mapping is
-inferred from value ranges and shader use: absorption from `-ln(Color[0])` scaled by `Float[0]`, crest and trough
-scattering colours from `Color[1]`/`Color[2]` with `Float[2]`/`Float[1]`, scattering weights `Float[3..6]`, depth,
-shore and wave foam `Float[7..19]`, sun and reflection roughness `Float[27]`/`Float[29]` and reflection strength
-`Float[30]`; tile size, amplitude, wind alignment and multiplier from `FFTTile` fields 0–3 and the foam and oxygen
-rates from fields 4–9. The water is tuned by eye against this mapping, not matched to Forever captures.
+The kit (build 1.60.1.69876) gives the six foam masks (1024², full mip chain, alpha as 8-bit coverage with a fitted
+linear colour). Its liquid presets and FFT tiles are then replaced by those of build 1.60.1.70862, whose values Blizzard
+had changed since, and the water type of each map chunk is written to `data/watertypes.bin`:
+
+```powershell
+python tools/convert_forever_water_types.py <water type bake> <foam textures> data/waterdata.bin data/watertypes.bin
+```
+
+The bake holds Forever's own GPU rows of its 27 water types, so the mapping of the table's fields is no longer inferred.
+Until 2026-12-26 absorption was `-ln(Color[0])` and is now, as in Forever, `1 − Color[0]` in linear light, 1.5 to 1.9
+times as much for the same ocean colour; roughness and reflection strength came from `Float[27]`, `Float[29]` and
+`Float[30]`, equal in every preset, and are `Float[24]` and `Float[25]`, each type's own. The owner's settings had made
+up for both by eye (`WaterClarity=0.65`, `WaterReflections=0.5`) and went back to 1 with the change.
+
+### Water types by region
+
+`waterdata.bin` holds the generic lake, river, ocean and WMO interior (Forever liquids 1240, 1288, 1250, 1290) and the
+13 further types that the inland water of Kalimdor and the Eastern Kingdoms uses, with the ten FFT tiles of them all.
+`watertypes.bin` names the type of 10890 map chunks of 33⅓ yd. Chunks that Forever draws without this material (tar
+pits, fel water), the sea, buildings and the other maps have no entry and keep the generic type of their class.
+
+The DLL writes a map's types into a 1024² `L8` texture, one texel per chunk, and collects the types within the far clip
+in front of the camera. After the liquid pass, one pass per type and class (`vw_region_tag`) rebuilds the world position
+of each water pixel from the water depth, compares the texture there and writes the type into the upper five stencil
+bits; the class stays in the lower three. The shading then runs once per class for the pixels without a type and once
+per type for the others. River chunks (1288) take the client's river class, every other type the lake class. The type of
+the camera's chunk colours the medium under water.
+
+Types 1297 and 1313 (green and brown swamps) and 1340 (muddy lakes) foam with eight textures of their own, added to
+`waterdata.bin` after the generic six. The swamps' shore and shallow textures hold algae, duckweed and lily pads of many
+colours; where the fitted tint misses the texels' colours by more than a quarter of their mean, the texture keeps them
+(BGRA, coverage in alpha) and the shading reads them from it. A wave mask smaller than the rapids mask is enlarged to it
+when both are packed into one texture, and a texture is uploaded the first time a water that needs it is drawn.
+
+`WaterDebugView=5` paints every type in a colour of its own, and the log's `water gpu` line names the types in view
+(`regional types 1297+1325`). The table lines up with the river flow maps: 2013 of 2404 moving chunks have an entry,
+against 724 at most when its rows or columns are flipped or swapped.
+
+### River flow
+
+`tools/convert_forever_flow.py` packs WoW Forever's river flow maps (one 256² raw BGRA8 BLP per ADT tile, named
+`<continent>_<x>_<y>_flow.blp`, x and y as in the tile's ADT file: 87 tiles of the Eastern Kingdoms and 55 of
+Kalimdor; there are none for Outland and Northrend) into `waterflow.bin`:
+
+```powershell
+python tools/convert_forever_flow.py <folder or zip> data/waterflow.bin
+```
+
+6.5% of the texels move, so the file keeps only the 16² blocks that hold any, 2.3 MB for the 142 tiles. Without the file
+the rivers stay still. The DLL copies the camera's tile and its eight neighbours into a 768² `A8L8` texture (`s13`)
+whenever the camera changes tile, and the flow fades out between 400 and 533 yd from the camera, the least the window
+always holds.
+
+The shading follows Forever's water shaders. A texel is `f = RG·1.9921875 − 1` (byte 128 is still), its speed
+`|f|·0.7071`. The waves and their foam are sampled at the world position moved by `(f.G, −f.R)·50` yd times a phase of
+one second, and once more half a second apart, crossfaded so that each sample jumps back while it is hidden. Slopes and
+crest foam grow by `1 + 20·speed`, slope variance by its square, and the rapids foam mask, in the alpha of the packed
+wave-foam texture, comes in by `smoothstep((√speed − 0.22)/0.33)`. `WaterFlow` scales `f`. Indoor water never flows. The
+pattern drifts against the sampling offset; by that the Southfury and the Thondroril run south, Elwynn's river west to
+the sea and the Hinterlands' river east to the coast, so the direction is downstream there. The packed maps and their
+placement are checked offline; the look is not compared with a capture of Forever.
 
 ## How it attaches
 
@@ -1101,6 +1216,16 @@ Engine notes behind the code:
   Gx matrix stack pushes and pops, so the DLL calls it again for the parts of a list. The calls at `0x823D1F`
   (`E8 0C F4 FF FF`) and `0x823D3B` (`E8 F0 F3 FF FF`) are the hooked sites. An attached model keeps its parent at
   `+0x48` and takes the parent's `+0x88` (`0x82E36A 8B 46 48 85 C0 74 0E F6 40 04 01 75 08`).
+- World draw order. `0x4F8EA0` draws the map (sky, distant terrain, terrain, map objects), the opaque M2 pass 0
+  (`0x4F911D E8 8E AB 32 00` to `0x823CB0`), the grass (`0x4F9154 E8 B7 5E 28 00` to `0x77F010`), the M2 pass 2
+  (`0x4F916B`) and the liquids (`0x4F9170`). The pass 0 of other scenes, such as portraits, comes from other calls.
+- M2 material of an opaque element. For types 0, 1 and 2 the batch is at element `+0x28` (`0x8203D8 8B 46 50 8B 50 28`,
+  `0x820B09` the same) and its material index is the word at batch `+0x0A`, into the file header's materials at `+0x74`,
+  4 bytes each (`0x8203ED 0F B7 4A 0A 8B 56 48 8B 52 74 8D 0C 8A`, `0x820B1E` the same, `0x820764 8B CA 0F B7 51 0A 8B
+  48 74`). The header is `+0x150` of the model's `+0x2C` (`0x823A20 8B 50 2C 89 56 68`, `0x823A5A 8B 88 50 01 00 00 89
+  4E 48`). The blend mode is the word at material `+2`; elements above 1 leave the opaque lists (`0x822733 66 83 78 02
+  01 77`), so an opaque element is solid (0) or alpha-keyed (1). An instanced group is drawn with its first element's
+  material.
 - M2 unfogged batch. The batch is `esi` throughout `0x81FB10` (`0x81FB18 8B F1`); seven calls reach it (`0x82040D`,
   `0x8209E6`, `0x820B3E`, `0x820FA6`, `0x8210CD`, `0x821606`, `0x82307D`). It reads the material
   (`0x81FB58 8B 8E 98 00 00 00`), takes mode 0 when its flags have 0x2 (`0x81FB61 F6 01 02`) or the lighting's fog
@@ -1157,6 +1282,15 @@ Engine notes behind the code:
   uses it instead (`0x7F346F`). `0x7ECEC0` stores it from the current `ScreenEffect` row (`+0x1C`, called at
   `0x4F712D`; values above 7 become −1) and `0x7ECEE0` clears it. In CoA's `ScreenEffect.dbc` the ghost effect
   (ID 1) and the other death-style effects use slot 4; a few event effects force slots 0, 1, 2, 3 or 5.
+- Under-water light. `0x7F3230` reads the camera's liquid row from the LiquidType bank (`0x7F3269`) and, when its
+  `MaxDarkenDepth` (`+0x18`, `0x7F3352 D8 53 18`) is above zero, scales the fog colour `[0xD38B8C]`, the ambient
+  `[0xD38CAC]` and the direct light `[0xD38CA8]` by `1 + (x − 1)·k` through `0x7ED790`, with x = 1 − depth/max and k the
+  row's fog, ambient and direct intensities (`+0x1C` `0x7F3661 D9 43 1C`, `+0x20` `0x7F3664 D9 43 20`, `+0x24` `0x7F366A
+  D9 43 24`). `[0xD39008]` is the number of the map's lights.
+- Under-water weather. `0x4F91AB` (`E8 80 5E 28 00`) calls `0x77F030` (`8B 0D 44 75 CD 00 E9 15 DA 00 00`), which draws
+  the rain, snow and sand of `0x78CA50` (`0x78AE20`, `0x78BA60`, `0x78C3E0`), takes no arguments and returns nothing
+  used. The same function runs above water from `0x4F9175`, which is left alone. The particles that float in the water come
+  from `0x77F9D0` (`0x4F91EA`) and stay.
 - Current map. The world-transfer loading screen `0x40AD50` (`LoadingScreen.cpp`) stores its map argument in
   `[0xAB63BC]` (`0x40AD56`, `A3 BC 63 AB 00`); `0x40AE0A` and `0x40AECF` set it to −1. In-game logs show map 0 in Elwynn
   Forest. The `farclip` CVar setter `0x780800` reads the map it passes to the clamp from `[0xADFBC4]` (`0x780803`,
@@ -1374,10 +1508,9 @@ cmake --build build --config Release
 ```
 
 Outputs in `build/Release`: `Luxvelum.dll`, the optional `version.dll` loader and `vfog_harness.exe`, laid out like a
-client folder with `Luxvelum.ini` copied into `WTF` and `fogdata.bin`, `waterdata.bin` and `zones.ini` into
-`Data\Luxvelum` on every
-build, also of `--target Luxvelum` alone and when only the INI or a data file has changed. The DLL the harness loads
-reads them there and writes `Logs\Luxvelum.log`.
+client folder with `Luxvelum.ini` copied into `WTF` and `fogdata.bin`, `waterdata.bin`, `waterflow.bin`,
+`watertypes.bin` and `zones.ini` into `Data\Luxvelum` on every build, also of `--target Luxvelum` alone and when only
+the INI or a data file has changed. The DLL the harness loads reads them there and writes `Logs\Luxvelum.log`.
 
 ### Download a CI build
 
@@ -1388,10 +1521,10 @@ merged into `main`; select a branch to rebuild that revision.
 
 Open a successful run and download its `Luxvelum-Win32-<commit>` artifact under **Artifacts**. GitHub supplies a ZIP
 containing `Luxvelum.dll`, `WTF/Luxvelum.ini`, `Data/Luxvelum/fogdata.bin`, `Data/Luxvelum/waterdata.bin`,
-`Data/Luxvelum/zones.ini`, the README,
-licenses and a `BUILD.txt` identifying the commit and validation. Artifacts are kept for 30 days; rerun the workflow to
-rebuild an expired download. Pull-request artifacts are builds of GitHub's proposed merge revision. The optional
-`version.dll` loader comes with the licence as a second artifact, `Luxvelum-version-dll-Win32-<commit>`.
+`Data/Luxvelum/waterflow.bin`, `Data/Luxvelum/watertypes.bin`, `Data/Luxvelum/zones.ini`, the README, licenses and a
+`BUILD.txt` identifying the commit and validation. Artifacts are kept for 30 days; rerun the workflow to rebuild an
+expired download. Pull-request artifacts are builds of GitHub's proposed merge revision. The optional `version.dll`
+loader comes with the licence as a second artifact, `Luxvelum-version-dll-Win32-<commit>`.
 
 On a push to the release branch `reforged-main`, and on a manual run of that branch, a second job publishes the same
 files as a GitHub release `v<version>` titled `Luxvelum v<version> (reforged-main <commit>)`, `<version>` being the
@@ -1478,9 +1611,9 @@ It also times the harbour in a full storm and the colour grading pass; `--sample
 ## Install
 
 Patch `Wow.exe` with the Luxvelum loader of St0ny's AIO WoW EXE Patcher. Close the client, then unzip the package into
-the client folder: `Luxvelum.dll` goes next to `Wow.exe`, `fogdata.bin`, `waterdata.bin` and `zones.ini` into
-`Data\Luxvelum` and `Luxvelum.ini` into `WTF`, in the client's own folders for its data and settings; a player's own
-`WTF\Luxvelum-zones.ini` is not in the package and stays. Without the patch, unzip
+the client folder: `Luxvelum.dll` goes next to `Wow.exe`, `fogdata.bin`, `waterdata.bin`, `waterflow.bin`,
+`watertypes.bin` and `zones.ini` into `Data\Luxvelum` and `Luxvelum.ini` into `WTF`, in the client's own folders for its
+data and settings; a player's own `WTF\Luxvelum-zones.ini` is not in the package and stays. Without the patch, unzip
 `Luxvelum-version-dll-Win32.zip` next to `Wow.exe` as well: its `version.dll` loads `Luxvelum.dll`, and a patched
 `Wow.exe` does not need it. Remove `Luxvelum.dll` to uninstall, with the `version.dll` loader too, which keeps the
 client from starting on its own; the patched `Wow.exe` then starts without it. The DLL writes `Luxvelum.log` into the
@@ -1491,21 +1624,20 @@ files in use. Deleting the `WTF` folder to reset the client deletes Luxvelum's s
 an earlier INI still next to `Wow.exe` again, as below, or else runs on the built-in defaults until `WTF\Luxvelum.ini`
 is unzipped from the package again. A client started from the same folder while another holds the log writes the first
 free one of `Luxvelum-2.log` to `Luxvelum-8.log` beside it instead, and its first line names that file and the client's
-process id.
-A slot held by a running client is left as it is; a free one is reused and overwritten, so the clients of one folder
-share at most eight log files. A ninth client running beside eight others writes no log.
-Delete the `version.dll` of a CoAVolFog or Luxveil package: it keeps the client from starting once its old DLL is gone.
-The `version.dll` of an earlier Luxvelum package loads this `Luxvelum.dll` too; Build-1 and TEST Build-2-1 to 2-3
-shipped none, and their `Luxvelum.dll` lacked the `vf_loader_anchor` export it needs.
-To keep the settings of an earlier install, leave out `WTF\Luxvelum.ini`: on its next start the DLL then copies the
-`Luxvelum.ini` next to `Wow.exe` of an earlier package, also one with the `[LuxVelum]` section of the builds spelt
-`LuxVelum`, or without it `Luxveil.ini`, or `CoAVolFog.ini`, into `WTF\Luxvelum.ini` with its section renamed
-and logs which file it took; an existing `WTF\Luxvelum.ini` is never replaced, and the earlier file stays as it was. A
-file saved as UTF-8 or Unicode (UTF-16) and a section header followed by more text are taken over too; a file without
-its section is skipped with a log line, and the next one is tried. The `Luxvelum.ini`, `Luxvelum.log`, `fogdata.bin` and
-`waterdata.bin` of an earlier package next to `Wow.exe`, and the old `Luxveil.dll`, `Luxveil.ini`, `Luxveil.log`,
-`CoAVolFog.dll`, `CoAVolFog.ini` and `CoAVolFog.log`, are then no longer used and can be deleted; delete the earlier INI
-once the log names it as taken over, so that a later reset of `WTF` does not bring it back.
+process id. A slot held by a running client is left as it is; a free one is reused and overwritten, so the clients of
+one folder share at most eight log files. A ninth client running beside eight others writes no log. Delete the
+`version.dll` of a CoAVolFog or Luxveil package: it keeps the client from starting once its old DLL is gone. The
+`version.dll` of an earlier Luxvelum package loads this `Luxvelum.dll` too; Build-1 and TEST Build-2-1 to 2-3 shipped
+none, and their `Luxvelum.dll` lacked the `vf_loader_anchor` export it needs. To keep the settings of an earlier
+install, leave out `WTF\Luxvelum.ini`: on its next start the DLL then copies the `Luxvelum.ini` next to `Wow.exe` of an
+earlier package, also one with the `[LuxVelum]` section of the builds spelt `LuxVelum`, or without it `Luxveil.ini`, or
+`CoAVolFog.ini`, into `WTF\Luxvelum.ini` with its section renamed and logs which file it took; an existing
+`WTF\Luxvelum.ini` is never replaced, and the earlier file stays as it was. A file saved as UTF-8 or Unicode (UTF-16)
+and a section header followed by more text are taken over too; a file without its section is skipped with a log line,
+and the next one is tried. The `Luxvelum.ini`, `Luxvelum.log`, `fogdata.bin` and `waterdata.bin` of an earlier package
+next to `Wow.exe`, and the old `Luxveil.dll`, `Luxveil.ini`, `Luxveil.log`, `CoAVolFog.dll`, `CoAVolFog.ini` and
+`CoAVolFog.log`, are then no longer used and can be deleted; delete the earlier INI once the log names it as taken over,
+so that a later reset of `WTF` does not bring it back.
 
 ## Steam Deck and Linux (Proton)
 
@@ -1622,19 +1754,24 @@ choice, also `ClassicPhase=1` and `Temporal=0.97`, which ends the sky dithering 
 | `WaterQuality` | 2 | 1 128² waves, sky reflections only; 2 256², scene reflections; 3 256², finer reflections |
 | `WaterWaves` | 1 | Wave height 0..2; 0 = flat water |
 | `WaterWind` | 2 | Wind driving the waves, 0.5..10 |
-| `WaterFoam`, `WaterReflections` | 1, 1 | Foam and reflection strength 0..2 |
+| `WaterFoam` | 1 (shipped 0.8) | Foam strength of the sea 0..2 |
+| `WaterRiverFoam` | 1 | Foam strength of rivers, lakes and indoor water 0..4. Forever's sea foams up to 15 yd of depth and its rivers up to 1 yd, so one strength cannot suit both |
+| `WaterReflections` | 1 | Reflection strength 0..2 |
 | `WaterReflectionWaviness` | 0.35 | How far the wave slope bends the reflection rays 0..1; 0 = a mirror, 1 = the full wave normal. It leaves the waves alone, unlike `WaterWaves`; first labelled "Reflection distortion", renamed after the owner took it for a second wave height (2026-11-25), and not "ripple" because `WaterRipples` are the units' wakes |
 | `WaterSpecular` | 1 | Sun or moon glint 0..4 |
 | `WaterMoonGlint` | 6 (shipped 1.5, the owner's value of 2026-11-30) | The moon's glint 0..10, on top of `WaterSpecular`: the night's direct light the water is lit by is dim (and scaled by 0.35), while the moon's disc is bright, so at 1 the moon's path on the lake was barely visible (owner, Mulgore, 2026-11-24) |
 | `WaterGlintWidth` | 1 (shipped 4.15, the owner's value of 2026-12-01) | How wide the sun's or moon's highlight spreads sideways on the water 0..10, the streak's length unchanged; at 4.15 the Auberdine sunset streak matched the disc, and the owner found 20 too much |
 | `WaterClarity` | 1 | How far you see into the water 0.25..4 |
 | `WaterZoneColors` | 0.5 | Tint by the zone's own water colours 0..1 |
+| `WaterFlow` | 1 | How fast the rivers of Kalimdor and the Eastern Kingdoms flow 0..2; 0 = still rivers, 1 = as in the modern client. Needs `Data\Luxvelum\waterflow.bin` |
 | `WaterRipples` | 0.5 | Wakes of units in the water 0..2; 0 = no unit reads and no ripple simulation |
 | `WaterClientSplashes` | 0 | 1 keeps the client's splash and wake sprites; 0 hides them for all units while wakes run |
-| `UnderwaterMedium` | 1 | Under water, the water absorbs and scatters the light with its modern colours; 0 = the client's fog under water |
-| `UnderwaterLight` | 1 | Sun, moon and sky light the water scatters under water 0..8; 1 = the modern water's own |
-| `UnderwaterSun` | 1 | Glow around the sun or moon under water 0..4, on top of `UnderwaterLight`; 0 = none |
-| `WaterDebugView` | 0 | 1 wave normals, 2 foam, 3 transmittance, 4 reflection, 5 liquid class, 6 ripple height |
+| `UnderwaterMedium` | 1 | Under water, draw the water with the colour and density WoW Forever gives it in each zone; 0 = the client's fog under water |
+| `UnderwaterDensity` | 1 | Density of the water under water 0..4; 1 = Forever's |
+| `UnderwaterBrightness` | 1 | Brightness of the water under water 0..4; 1 = Forever's |
+| `UnderwaterSun` | 1 | Light of the sun or moon in the water under water 0..4; 1 = Forever's, 0 = none |
+| `UnderwaterBlur` | 0 | 1 keeps the old client's screen blur under water |
+| `WaterDebugView` | 0 | 1 wave normals, 2 foam, 3 transmittance, 4 reflection, 5 liquid class, 6 ripple height, 7 river flow: its direction as hue, its speed as brightness |
 
 **Glint colour.** The sun's highlight on the water takes the hue of the sun's colour, which tints its disc and the
 halo the fog draws, at the brightness of the direct light it used before, so `WaterSpecular` keeps its calibration;
@@ -1714,11 +1851,12 @@ from Classic.
   fog up to the 3.3.5 far clip, which is far shorter than the modern client's.
 - `FarClipMax` raises memory use (about four times the loaded terrain in a 32-bit process); Ascension's reason
   for the continent cap is unknown. Without the key in the INI it stays off.
-- Modern water: water seen from below keeps the client's look; rivers have no flow direction (the client has no
-  flow maps), so Forever's river foam is omitted; the surface stays flat and only its shading moves; reflections are
-  screen-space, so what is off screen falls back to the sky colours; interiors are detected by liquid type only.
-- The noise column mapping, the noise volume and `ClassicPhase`'s normalisation are inferred; `ClassicPhase` stays 0:
-  the tester's settings set 1, but the shipped INI keeps 0, as 1 burnt the harbour's sunset halo to white.
+- Modern water: the rivers of Outland and Northrend have no flow maps and stay still; the surface stays flat and only
+  its shading moves; reflections are screen-space, so what is off screen falls back to the sky colours; interiors are
+  detected by liquid type only; water changes its type at the edges of map chunks, as in Forever.
+- The noise volume follows Forever's lattice, not its texels, and `ClassicPhase`'s normalisation is inferred;
+  `ClassicPhase` stays 0: the tester's settings set 1, but the shipped INI keeps 0, as 1 burnt the harbour's sunset
+  halo to white.
 - Switching Luxvelum off and on (`ToggleKey`) is harness-checked only. Switched off, the game is drawn by the client
   but on Luxvelum's device setup, with the far clip of `FarClipMax` and `LightStay`, so it can differ from a start
   without Luxvelum where those matter (a game that asked for multisampling Luxvelum could not keep, for example).
@@ -1726,8 +1864,9 @@ from Classic.
 - The ripple step, texel, window, footprint, fades, splash and contact limits are choices, not recovered values.
 - The sprite hold is global: units past the 32 nearest, the 24 yd window or the modern water get no wake at all.
 - The client's footstep spray (`0x723A50`) is not hooked, and game objects such as boats make no ripples.
-- The zone lights' edge fade distance is chosen here: their `TransitionType` is 0 in every row and the modern
-  client's transition rule is not known.
+- The zone lights' edges follow the modern client's rule, `(depth + 50)/100` clamped to 0..1 with the depth signed
+  inward from the outline and the height range; up to v1.5.2 they faded in over the 100 yd inside. The client nests them
+  by id, the DLL by area, which orders every shipped pair of neighbours alike.
 
 ## License
 

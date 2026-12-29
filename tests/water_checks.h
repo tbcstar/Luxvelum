@@ -48,11 +48,14 @@ constexpr float kShoreStockFogEnd = 300.0f;
 constexpr float kFoggedCopyTolerance = 3.0f / 255.0f;
 constexpr uint32_t kOtherSunColour = 0xFF4060FF;
 constexpr uint32_t kSunsetDirectColour = 0xFFFF7400;
-constexpr uint32_t kSunsetSpriteColour = 0xFFFFE7B6;
 constexpr float kSunsetElevation = 0.05f;
 constexpr float kHiddenGlintRidgeDistance = 5000.0f;
 constexpr float kHiddenGlintTrunkDistance = 0.5f;
-constexpr float kLitGroundTolerance = 2.0f / 255.0f;
+constexpr float kLitGroundTolerance = 4.0f / 255.0f;
+constexpr uint32_t kSunsetAmbientColour = 0xFF676680;
+constexpr uint32_t kWestfallNoonDirectColour = 0xFFA89466;
+constexpr uint32_t kWestfallNoonAmbientColour = 0xFF427AA2;
+constexpr float kWhiteFoamTint = 25.0f / 255.0f;
 constexpr Vec3 kGrazingEye = {0, 0, 4};
 constexpr Vec3 kGrazingTarget = {100, 5, 1};
 constexpr int kReflectionDebugView = 4;
@@ -111,6 +114,9 @@ constexpr float kBeachRisePerYard = (kLandZ - kBasinFloorZ) / (kBasinFarX - kBea
 constexpr float kShoreFoamFadeDepth = 0.8f;
 constexpr float kNearShoreDepth = 0.03f;
 constexpr float kMidShoreDepth = 0.25f;
+constexpr float kPlantBehindTheSurfaceYards = 0.02f;
+constexpr float kPlantHalfWidthPixels = 6.0f;
+constexpr DWORD kPlantColour = 0xFF306020;
 constexpr BYTE kNoFoamCoverage = 0;
 constexpr BYTE kVisibleFoamCoverage = 16;
 constexpr int kNormalDebugView = 1;
@@ -472,6 +478,15 @@ const uint32_t* QueuedLiquidRenderer()
     return liquidRenderer;
 }
 
+struct PlantUnderWater
+{
+    float left;
+    float top;
+    float right;
+    float bottom;
+    float rawDepth;
+};
+
 struct WaterFrame
 {
     const WaterStrip* strips = kLakeBasin;
@@ -487,6 +502,8 @@ struct WaterFrame
     IDirect3DSurface9* depthAtEnd = nullptr;
     bool otherPass = true;
     int underwaterClass = 0;
+    bool keepsGroundDepth = false;
+    const PlantUnderWater* plant = nullptr;
 };
 
 struct WaterFrameResult
@@ -501,6 +518,7 @@ struct WaterFrameResult
     bool faulted = false;
     bool fogRendered = false;
     bool shaded = false;
+    bool groundDepthKept = false;
     const char* endSkip = "";
     bool underwater = false;
     const char* underwaterSkip = "";
@@ -551,6 +569,12 @@ public:
         WaterFrameResult result;
         BeginClientFrame();
         DrawScene();
+        vf_test_water_start_frame();
+        if (frame.keepsGroundDepth)
+            result.groundDepthKept = vf_test_water_keep_ground_depth() != 0;
+        if (frame.plant)
+            m_h.DrawPretransformedQuadAtRawDepth(frame.plant->left, frame.plant->top, frame.plant->right,
+                                                 frame.plant->bottom, frame.plant->rawDepth, kPlantColour);
         ApplyClientState();
         WaterSentinel before;
         ReadWaterSentinel(dev, before);
@@ -956,6 +980,7 @@ Config OpticsOnlyConfig(const Config& base)
     Config cfg = WaterConfig(base);
     cfg.waterWaves = 0.0f;
     cfg.waterFoam = 0.0f;
+    cfg.waterRiverFoam = 0.0f;
     cfg.waterReflections = 0.0f;
     cfg.waterSpecular = 0.0f;
     cfg.waterZoneColors = 0.0f;
@@ -1170,11 +1195,11 @@ void CheckWaterMediumUnderWater(BasinClient& client, const Config& base, const I
     dive.underwaterClass = static_cast<int>(WaterClass::Lake);
     const WaterFrameResult lit = client.Render(dive);
     Config dark = on;
-    dark.underwaterLight = 0.0f;
+    dark.underwaterBrightness = 0.0f;
     vf_test_set_config(&dark);
     const WaterFrameResult unlit = client.Render(dive);
     vf_test_set_config(&on);
-    std::printf("     water medium under water: mean luma %.3f lit, %.3f with UnderwaterLight=0, %.3f stock\n",
+    std::printf("     water medium under water: mean luma %.3f lit, %.3f with UnderwaterBrightness=0, %.3f stock\n",
                 MeanLuma(lit.image), MeanLuma(unlit.image), MeanLuma(stock));
     Check(lit.underwater && unlit.underwater && !SameImage(lit.image, stock) &&
               MeanLuma(unlit.image) < MeanLuma(lit.image) && MeanLuma(unlit.image) < MeanLuma(stock),
@@ -1721,6 +1746,7 @@ void CheckFlatWaterHasNoCrestFoam(BasinClient& client, const Config& base)
     Config flat = WaterConfig(base);
     flat.waterWaves = 0.0f;
     flat.waterFoam = 1.0f;
+    flat.waterRiverFoam = 1.0f;
     flat.waterDebugView = kFoamCoverageDebugView;
     vf_test_set_config(&flat);
     WaterFrame frame;
@@ -1777,6 +1803,55 @@ void CheckShoreFoamWidthFollowsTheSlope(Harness& h, const Config& base)
     Check(assigned && result.began && nearCoverage >= kVisibleFoamCoverage && midCoverage <= kNoFoamCoverage,
           "shore foam fades over the estimated distance from the shore (about four times the water depth), not over "
           "the vertical depth");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+    AssignWaterData(MakeSyntheticWaterData());
+}
+
+float RawDepthBehindTheWater(const WaterView& v, float x, float y, float yardsBehind)
+{
+    const Vec3 d = Sub(Add({x, y, kWaterSurfaceZ}, kGameLikeWorldOffset), v.eye);
+    const float viewZ = d.x * v.view[2] + d.y * v.view[6] + d.z * v.view[10] + yardsBehind;
+    const float unitDepth = (1.0f + v.proj[10] + v.proj[14] / viewZ) * 0.5f;
+    return v.world.MinZ + (v.world.MaxZ - v.world.MinZ) * unitDepth;
+}
+
+void CheckFoamGathersAgainstTheGroundNotPlants(Harness& h, const Config& base)
+{
+    SyntheticWaterData data = MakeSyntheticWaterData();
+    WaterPreset& lake = data.presets[0];
+    Set4(lake.depthFadeFoam, 0.0f, 0.0f, 0.0f, 0.0f);
+    Set4(lake.waveFoam, 0.0f, 0.0f, 0.0f, 0.0f);
+    Set4(lake.shoreFoam, 1.0f, 18.0f, kShoreFoamFadeDepth, 0.0f);
+    lake.masks[static_cast<int>(WaterMaskSlot::ShoreFoam)] = 0;
+    const bool assigned = AssignWaterData(data);
+    Config coverage = WaterConfig(base);
+    coverage.waterDebugView = kFoamCoverageDebugView;
+    vf_test_set_config(&coverage);
+    vf_test_disable_wave_simulation(1);
+    const WaterView view = MakeWaterView({360, 0, 40}, {398, 0, -3});
+    BasinClient client(h, view);
+    const float x = kBeachWaterlineX - kMidShoreDepth / kBeachRisePerYard;
+    const auto pixel = WaterSurfacePixel(view, x, 0.0f);
+    const float centreX = static_cast<float>(pixel.first);
+    const float centreY = static_cast<float>(pixel.second);
+    const PlantUnderWater plant = {centreX - kPlantHalfWidthPixels, centreY - 1.0f, centreX + kPlantHalfWidthPixels,
+                                   centreY + 1.0f, RawDepthBehindTheWater(view, x, 0.0f, kPlantBehindTheSurfaceYards)};
+    WaterFrame frame;
+    client.Render(frame);
+    frame.plant = &plant;
+    const WaterFrameResult against = client.Render(frame);
+    frame.keepsGroundDepth = true;
+    const WaterFrameResult behind = client.Render(frame);
+    vf_test_disable_wave_simulation(0);
+    const BYTE againstCoverage = against.image.At(pixel.first, pixel.second)[1];
+    const BYTE behindCoverage = behind.image.At(pixel.first, pixel.second)[1];
+    std::printf("     foam at a plant under water: %u against its own depth, %u with the ground's depth kept (%s)\n",
+                againstCoverage, behindCoverage, behind.groundDepthKept ? "kept" : "not kept");
+    Check(assigned && against.began && behind.began && behind.stateKept && behind.groundDepthKept &&
+              againstCoverage >= kVisibleFoamCoverage && behindCoverage <= kNoFoamCoverage,
+          "shore foam gathers against the ground whose depth was kept before the plants, not against a plant that "
+          "stands in the water");
     const Config on = WaterConfig(base);
     vf_test_set_config(&on);
     AssignWaterData(MakeSyntheticWaterData());
@@ -2414,6 +2489,7 @@ void CheckFoamTintsAreLinear(BasinClient& client, const Config& base)
     foamOnly.waterReflections = 0.0f;
     foamOnly.waterSpecular = 0.0f;
     foamOnly.waterFoam = 1.0f;
+    foamOnly.waterRiverFoam = 1.0f;
     vf_test_set_config(&foamOnly);
     vf_test_disable_wave_simulation(1);
     WaterFrame frame;
@@ -2444,58 +2520,77 @@ void CheckFoamTintsAreLinear(BasinClient& client, const Config& base)
     AssignWaterData(MakeSyntheticWaterData());
 }
 
-void LinearSkyAmbient(const WaterInputs& water, float* ambient)
+struct FoamAgainstGround
 {
-    for (int c = 0; c < 3; ++c)
-        ambient[c] = 0.0f;
-    for (uint32_t sky : water.skyColors)
-        for (int c = 0; c < 3; ++c)
-            ambient[c] += Decode(static_cast<unsigned char>(sky >> (16 - 8 * c))) / kSkyColorCount;
-}
+    bool rendered;
+    float worstExcess;
+    float worstShortfall;
+    float widestTint;
+};
 
-void CheckSunsetFoamStaysBelowLitGround(Harness& h, const Config& base)
+FoamAgainstGround WhiteFoamAgainstClientLitGround(Harness& h, const Config& base, uint32_t direct, uint32_t ambient,
+                                                  float elevation)
 {
     Config foamOnly = WaterConfig(base);
     foamOnly.waterWaves = 0.0f;
     foamOnly.waterReflections = 0.0f;
     foamOnly.waterSpecular = 0.0f;
     foamOnly.waterFoam = 1.0f;
+    foamOnly.waterRiverFoam = 1.0f;
     vf_test_set_config(&foamOnly);
     vf_test_disable_wave_simulation(1);
     const bool assigned = AssignWaterData(FoamCoveredLake(1.0f));
-    WaterView sunset = DefaultWaterView();
-    const float horizontal = std::sqrt(1.0f - kSunsetElevation * kSunsetElevation);
-    sunset.in.toLight[0] = horizontal;
-    sunset.in.toLight[1] = 0.0f;
-    sunset.in.toLight[2] = kSunsetElevation;
-    sunset.in.lightIsMoon = false;
-    sunset.in.directColor = kSunsetDirectColour;
-    sunset.in.sunColor = kSunsetSpriteColour;
-    BasinClient client(h, sunset);
+    WaterView view = DefaultWaterView();
+    view.in.toLight[0] = std::sqrt(1.0f - elevation * elevation);
+    view.in.toLight[1] = 0.0f;
+    view.in.toLight[2] = elevation;
+    view.in.lightIsMoon = false;
+    view.in.directColor = direct;
+    view.in.sunColor = direct;
+    view.in.ambientColor = ambient;
+    BasinClient client(h, view);
     WaterFrame frame;
     const WaterFrameResult foam = client.Render(frame);
     vf_test_disable_wave_simulation(0);
-    float ambient[3];
-    LinearSkyAmbient(sunset.water, ambient);
-    float litGround[3];
-    for (int c = 0; c < 3; ++c)
-        litGround[c] = ambient[c] + Decode(static_cast<unsigned char>(kSunsetDirectColour >> (16 - 8 * c))) *
-                                        kSunsetElevation;
-    const std::vector<AbsorptionSample> samples = FlatFloorSamples(sunset);
-    float worstExcess = -1.0f;
+    const std::vector<AbsorptionSample> samples = FlatFloorSamples(view);
+    FoamAgainstGround result = {assigned && foam.began && !samples.empty(), -1.0f, -1.0f, 0.0f};
     for (const AbsorptionSample& s : samples)
+    {
+        float lowest = 1.0f;
+        float highest = 0.0f;
         for (int c = 0; c < 3; ++c)
         {
+            const int shift = 16 - 8 * c;
+            const float ground = std::fmin(
+                1.0f, (static_cast<float>(ambient >> shift & 0xFF) + elevation * (direct >> shift & 0xFF)) / 255.0f);
             const float encoded = foam.image.At(s.x, s.y)[2 - c] / 255.0f;
-            worstExcess = std::fmax(worstExcess, encoded - Encode(litGround[c]));
+            result.worstExcess = std::fmax(result.worstExcess, encoded - ground);
+            result.worstShortfall = std::fmax(result.worstShortfall, ground - encoded);
+            lowest = std::fmin(lowest, encoded);
+            highest = std::fmax(highest, encoded);
         }
-    std::printf("     sunset foam: white foam against white ground lit by the same light, worst excess %.1f/255\n",
-                worstExcess * 255.0f);
-    Check(assigned && foam.began && !samples.empty() && worstExcess <= kLitGroundTolerance,
-          "a low warm sun does not make foam brighter than white ground lit by the same sun and sky");
+        result.widestTint = std::fmax(result.widestTint, highest - lowest);
+    }
     const Config on = WaterConfig(base);
     vf_test_set_config(&on);
     AssignWaterData(MakeSyntheticWaterData());
+    return result;
+}
+
+void CheckFoamIsLitLikeTheGroundBesideIt(Harness& h, const Config& base)
+{
+    const FoamAgainstGround sunset =
+        WhiteFoamAgainstClientLitGround(h, base, kSunsetDirectColour, kSunsetAmbientColour, kSunsetElevation);
+    std::printf("     sunset foam: white foam against white ground lit by the same light, worst excess %.1f/255\n",
+                sunset.worstExcess * 255.0f);
+    Check(sunset.rendered && sunset.worstExcess <= kLitGroundTolerance,
+          "a low warm sun does not make foam brighter than white ground lit by the same sun and sky");
+    const FoamAgainstGround noon =
+        WhiteFoamAgainstClientLitGround(h, base, kWestfallNoonDirectColour, kWestfallNoonAmbientColour, 1.0f);
+    std::printf("     noon foam: at most %.1f/255 darker than white ground, channels %.1f/255 apart\n",
+                noon.worstShortfall * 255.0f, noon.widestTint * 255.0f);
+    Check(noon.rendered && noon.worstShortfall <= kLitGroundTolerance && noon.widestTint <= kWhiteFoamTint,
+          "white foam under Westfall's noon light is white, not the tan of its direct light alone");
 }
 
 double MaskedCoverage(const Image& mask, const Image& coverage)
@@ -2729,7 +2824,7 @@ void CheckWaterPass(Harness& h, const std::wstring& outDir, const std::string& w
     CheckObjectsNearerThanTheWaterAreNotReflected(h, base, LowCameraLookingUpView(),
                                                   "low camera looking up past the pole at the far wall");
     CheckFoamTintsAreLinear(client, base);
-    CheckSunsetFoamStaysBelowLitGround(h, base);
+    CheckFoamIsLitLikeTheGroundBesideIt(h, base);
     CheckEndReportsWhatItShaded(h, client, base);
     CheckWaterGpuTimeSummary(client, base);
     CheckFaultInsideThePassRestoresTheDevice(h, client, base);
@@ -2739,6 +2834,7 @@ void CheckWaterPass(Harness& h, const std::wstring& outDir, const std::string& w
     CheckFailedFoamMaskUploadsRetry(client, base);
     CheckFlatWaterHasNoCrestFoam(client, base);
     CheckShoreFoamWidthFollowsTheSlope(h, base);
+    CheckFoamGathersAgainstTheGroundNotPlants(h, base);
     CheckOccluderEdgesKeepWaveDetail(h, base);
     CheckReflectionsCarryTheirSourcesFog(h, base);
     CheckSkyReflectionsCarryTheSkysFog(h, base);

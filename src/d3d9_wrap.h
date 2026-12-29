@@ -34,6 +34,9 @@ bool FogReadyToRender(FogDevice* device, const D3DVIEWPORT9& vp, const char** sk
 bool RenderGodRaysAfterWorld(FogDevice* device, const char** skipReason);
 bool TakeGodRaySourceBeforeTheCharacter(FogDevice* device, const char** skipReason);
 void ForgetGodRaySourceBeforeTheCharacter(FogDevice* device);
+void StartWaterFrame(FogDevice* device);
+bool WaterWantsGroundDepth(FogDevice* device);
+bool KeepWaterGroundDepth(FogDevice* device);
 StockFogFit LastStockFogFit(FogDevice* device);
 bool AdaptiveLightingHistory(FogDevice* device);
 bool FogHistoryValid(FogDevice* device);

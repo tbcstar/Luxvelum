@@ -18,6 +18,8 @@ constexpr uintptr_t kGlowPassVtableValues[kGlowPasses] = {kGlowFirstPassVtableVa
 constexpr int kCompositePass = 2;
 constexpr int kClearViewList = 0;
 constexpr int kUnderwaterList = 1;
+constexpr uint8_t kClientUnderwaterBlur = 0x54;
+constexpr uint8_t kDrunkBlur = 0x90;
 constexpr int kPassLists = 2;
 constexpr int kColourAlpha = 3;
 constexpr uint8_t kBlurByte = 40;
@@ -302,6 +304,48 @@ bool Delivered()
     return vf_test_delivered_glow(&amount) != 0;
 }
 
+bool BlurIs(FakeGlowGraph& graph, uint8_t value)
+{
+    for (int list = 0; list < kPassLists; ++list)
+        for (int channel = 0; channel < kColourAlpha; ++channel)
+            if (graph.Composite(list).colour[channel] != value)
+                return false;
+    return true;
+}
+
+bool BlurAfterAWorld(uint8_t delivered, bool inLiquid, const Config& cfg, uint8_t expected)
+{
+    FakeGlowGraph graph(kUntouchedGlowByte);
+    for (int list = 0; list < kPassLists; ++list)
+        std::memset(graph.Composite(list).colour, delivered, kColourAlpha);
+    vf_test_set_config(&cfg);
+    ForeverLookFrame frame = GlowFrame(graph, kFullCoverage);
+    frame.cameraInLiquid = inLiquid;
+    vf_test_use_forever_look_frame(&frame);
+    vf_test_forever_look_world_done();
+    vf_test_hook_frame_end();
+    return BlurIs(graph, expected) && graph.BothLists(kUntouchedGlowByte);
+}
+
+void CheckTheClientsUnderwaterBlurIsDropped()
+{
+    const Config modern = {};
+    Config keepsBlur;
+    keepsBlur.underwaterBlur = true;
+    Config clientWater;
+    clientWater.underwaterMedium = false;
+    Check(BlurAfterAWorld(kClientUnderwaterBlur, true, modern, 0) &&
+              BlurAfterAWorld(kClientUnderwaterBlur, false, modern, kClientUnderwaterBlur) &&
+              BlurAfterAWorld(kClientUnderwaterBlur, true, keepsBlur, kClientUnderwaterBlur) &&
+              BlurAfterAWorld(kClientUnderwaterBlur, true, clientWater, kClientUnderwaterBlur) &&
+              BlurAfterAWorld(kDrunkBlur, true, modern, kDrunkBlur),
+          "under water the client's own blur is dropped and its glow kept, but not above water, with UnderwaterBlur=1, "
+          "with UnderwaterMedium=0 or where a stronger blur such as a drunk character's replaced it");
+    const Config defaults = {};
+    vf_test_set_config(&defaults);
+    UseNoForeverLook();
+}
+
 void CheckFrameEndWithoutWorldDone()
 {
     FakeGlowGraph graph(kUntouchedGlowByte);
@@ -459,6 +503,7 @@ void CheckGlowByteRead()
     CheckNoGlowReadWithoutTheGlowComposite();
     CheckCompensationTakesTheDeliveredByte();
     CheckFrameEndWithoutWorldDone();
+    CheckTheClientsUnderwaterBlurIsDropped();
     CheckGuardsCompareOnlyUnpatchedBytes();
     UseNoForeverLook();
     Config defaults = {};
@@ -644,6 +689,7 @@ struct GradedFrameRequest
     bool throughTheWorldDoneHook = false;
     bool standInWorldName = false;
     bool standInGlow = false;
+    bool underwaterMedium = false;
 };
 
 ForeverLookFrame GradingFrame(float coverage, const float* curve)
@@ -710,6 +756,7 @@ GradedFrame RenderGradedFrame(Harness& h, const GradedFrameRequest& request)
     cfg.worldBrightness = request.worldBrightness;
     cfg.worldContrast = request.worldContrast;
     cfg.worldGamma = request.worldGamma;
+    cfg.underwaterMedium = request.underwaterMedium;
     vf_test_set_config(&cfg);
     vf_test_use_forever_look_frame(&request.frame);
     GradedFrame result;
@@ -821,7 +868,10 @@ void CheckUngradedFrames(Harness& h, const D3DVIEWPORT9& world, const float* shi
           "the ghost (death) effect's desaturated view is not graded");
     Check(divingFrame.Draws() == 0 && StripesUngraded(divingFrame.image, world, kStripeSampleRow) &&
               std::strcmp(divingFrame.status.grading, "camera under water") == 0,
-          "the view from under water is not graded");
+          "with UnderwaterMedium=0 the view from under water is not graded");
+    diving.underwaterMedium = true;
+    const GradedFrame waterFrame = RenderGradedFrame(h, diving);
+    Check(waterFrame.Draws() == 1, "with UnderwaterMedium=1 the view from under water takes the water's own curve");
 
     GradedFrameRequest edge = Request(world, 1.0f, shipped);
     edge.frame.look.coverage = kHalfCoverage;

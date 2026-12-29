@@ -48,6 +48,9 @@ constexpr uintptr_t kGlowPassListData = 0x8;
 constexpr uintptr_t kGlowPassListOffsets[kGlowPassLists] = {0x08, 0x1C};
 constexpr uint32_t kGlowCompositePassIndex = 2;
 constexpr uintptr_t kPassColourAlpha = 0x33;
+constexpr uintptr_t kPassColourBlur = 0x30;
+constexpr int kPassBlurChannels = 3;
+constexpr uint8_t kClientUnderwaterBlur = 0x54;
 
 constexpr uintptr_t kViewGlobal = 0x00ADF5E8;
 constexpr uintptr_t kProjectionGlobal = 0x00ADF628;
@@ -1078,6 +1081,22 @@ bool ReadGlowByte(uintptr_t pass, uint8_t& value)
     __try
     {
         value = Read<uint8_t>(pass + kPassColourAlpha);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+bool DropUnderwaterBlur(uintptr_t pass)
+{
+    __try
+    {
+        for (int channel = 0; channel < kPassBlurChannels; ++channel)
+            if (Read<uint8_t>(pass + kPassColourBlur + channel) != kClientUnderwaterBlur)
+                return false;
+        std::memset(reinterpret_cast<void*>(pass + kPassColourBlur), 0, kPassBlurChannels);
         return true;
     }
     __except (EXCEPTION_EXECUTE_HANDLER)

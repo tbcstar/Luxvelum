@@ -31,9 +31,12 @@
 #include "noise_volume.h"
 #include "water_contacts.h"
 #include "water_data.h"
+#include "water_flow.h"
+#include "water_regions.h"
 #include "water_fft.h"
 #include "water_ripples.h"
 #include "water_spectrum.h"
+#include "water_foam_strength.h"
 #include "water_glint.h"
 #include "status_log.h"
 #include "transparent_fog.h"
@@ -83,6 +86,8 @@ extern "C" __declspec(dllimport) int __cdecl vf_test_water_begin(const FrameInpu
 extern "C" __declspec(dllimport) void __cdecl vf_test_water_tag(int);
 extern "C" __declspec(dllimport) void __cdecl vf_test_water_untag();
 extern "C" __declspec(dllimport) int __cdecl vf_test_water_end(const char**);
+extern "C" __declspec(dllimport) void __cdecl vf_test_water_start_frame();
+extern "C" __declspec(dllimport) int __cdecl vf_test_water_keep_ground_depth();
 extern "C" __declspec(dllimport) int __cdecl vf_test_water_underwater(const FrameInputs*, const WaterInputs*, int,
                                                                       const char**);
 extern "C" __declspec(dllimport) void __cdecl vf_test_set_water_seconds(double);
@@ -997,24 +1002,35 @@ void CheckZoneLights(const FogData& data)
 {
     const float elwynnInterior[3] = {-9847.0f, 49.0f, 50.0f};
     const float elwynnFiftyYardsInsideWestEdge[3] = {-9847.0f, 664.0f, 50.0f};
+    const float elwynnWestEdge[3] = {-9847.0f, 725.0f, 50.0f};
+    const float elwynnFiftyYardsOutsideWestEdge[3] = {-9847.0f, 788.0f, 50.0f};
     const float orgrimmarDragInsideOrgrimmar[3] = {1847.0f, -4499.0f, 20.0f};
     AuthoredFog inside = {};
+    AuthoredFog within = {};
     AuthoredFog edge = {};
+    AuthoredFog outside = {};
     AuthoredFog drag = {};
     bool resolved = data.Resolve(kEasternKingdoms, elwynnInterior, kNoon, kClearWeather, inside) &&
-                    data.Resolve(kEasternKingdoms, elwynnFiftyYardsInsideWestEdge, kNoon, kClearWeather, edge) &&
+                    data.Resolve(kEasternKingdoms, elwynnFiftyYardsInsideWestEdge, kNoon, kClearWeather, within) &&
+                    data.Resolve(kEasternKingdoms, elwynnWestEdge, kNoon, kClearWeather, edge) &&
+                    data.Resolve(kEasternKingdoms, elwynnFiftyYardsOutsideWestEdge, kNoon, kClearWeather, outside) &&
                     data.Resolve(kKalimdor, orgrimmarDragInsideOrgrimmar, kNoon, kClearWeather, drag);
     const float edgeZoneWeight = WeightOf(edge, kElwynnZoneLight);
-    std::printf("     Elwynn zone light: interior %.2f (far wall %.2f), 50 yd inside the edge %.2f; Drag %.2f, "
-                "Orgrimmar %.2f\n",
-                WeightOf(inside, kElwynnZoneLight), inside.layers[1].density, edgeZoneWeight,
+    const float withinZoneWeight = WeightOf(within, kElwynnZoneLight);
+    const float outsideZoneWeight = WeightOf(outside, kElwynnZoneLight);
+    std::printf("     Elwynn zone light: interior %.2f (far wall %.2f), 50 yd inside the edge %.2f, on it %.2f, 50 yd "
+                "outside %.2f; Drag %.2f, Orgrimmar %.2f\n",
+                WeightOf(inside, kElwynnZoneLight), inside.layers[1].density, withinZoneWeight, edgeZoneWeight,
+                outsideZoneWeight,
                 WeightOf(drag, kOrgrimmarDragZoneLight), WeightOf(drag, kOrgrimmarZoneLight));
     Check(resolved && Near(WeightOf(inside, kElwynnZoneLight), 1.0f) &&
               WeightOf(inside, kEasternKingdomsGlobalLight) == 0.0f && Near(inside.layers[1].density, 0.2f),
           "inside its outline the Elwynn zone light replaces the Eastern Kingdoms light");
     Check(edgeZoneWeight > 0.4f && edgeZoneWeight < 0.6f &&
               Near(edgeZoneWeight + WeightOf(edge, kEasternKingdomsGlobalLight), 1.0f),
-          "a zone light fades in over 100 yd inside its outline");
+          "a zone light holds half its weight on its outline");
+    Check(withinZoneWeight > 0.9f && outsideZoneWeight < 0.1f,
+          "a zone light fades in from 50 yd outside its outline to 50 yd inside, as Forever's does");
     Check(Near(WeightOf(drag, kOrgrimmarDragZoneLight), 1.0f) && WeightOf(drag, kOrgrimmarZoneLight) == 0.0f,
           "the innermost of nested zone outlines wins");
 }
@@ -2765,6 +2781,8 @@ void CheckClientInstallLayout(const std::wstring& outDir, const std::wstring& sh
     Check(paths.log == freshFolder + "Logs\\Luxvelum.log" && paths.ini == freshFolder + "WTF\\Luxvelum.ini" &&
               paths.fogData == freshFolder + "Data\\Luxvelum\\fogdata.bin" &&
               paths.waterData == freshFolder + "Data\\Luxvelum\\waterdata.bin" &&
+              paths.waterFlow == freshFolder + "Data\\Luxvelum\\waterflow.bin" &&
+              paths.waterRegions == freshFolder + "Data\\Luxvelum\\watertypes.bin" &&
               paths.zoneHalo == freshFolder + "WTF\\Luxvelum-zones.ini" &&
               paths.shippedZoneHalo == freshFolder + "Data\\Luxvelum\\zones.ini" && IsFolder(fresh + L"\\Logs") &&
               IsFolder(fresh + L"\\WTF"),
@@ -3329,6 +3347,8 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "lighting_history_checks.h"
 #include "runtime_cost_checks.h"
 #include "water_data_checks.h"
+#include "water_flow_checks.h"
+#include "water_region_checks.h"
 #include "water_settings_checks.h"
 #include "water_fft_checks.h"
 #include "water_mask_packing_checks.h"
@@ -3631,6 +3651,8 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     forever_look_checks::CheckWorldContrastKeepsShadows();
     forever_look_checks::CheckLookSettings(outDir, FullPath(iniPath));
     water_data_checks::CheckWaterData(outDir, waterDataPath);
+    water_flow_checks::CheckWaterFlow(waterDataPath);
+    water_region_checks::CheckWaterRegions(waterDataPath);
     water_settings_checks::CheckWaterSettings(outDir, FullPath(iniPath));
     transparent_fog_checks::CheckTransparentFogSetting(outDir, FullPath(iniPath));
     authored_noise::CheckShippedIniTurnsClassicNoiseOn(FullPath(iniPath));
@@ -3663,6 +3685,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     vertex_shader_survey_checks::CheckVertexShaderSurvey();
     draw_order_survey_checks::CheckTheOwnCharacterIsFoundInTheDrawOrder();
     draw_order_survey_checks::CheckTheOwnCharacterIsMovedToTheEndOfTheOpaqueList();
+    draw_order_survey_checks::CheckPlantsAreMovedBehindTheGround();
     grass_wind_checks::CheckGrassWind();
         client_map_checks::CheckCurrentMapFollowsTheFarClipSetter();
         client_glue_checks::CheckLoginAndLoadingScreensFollowTheClientState();
@@ -3761,6 +3784,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     vertex_shader_survey_checks::CheckVertexShaderSurvey();
     draw_order_survey_checks::CheckTheOwnCharacterIsFoundInTheDrawOrder();
     draw_order_survey_checks::CheckTheOwnCharacterIsMovedToTheEndOfTheOpaqueList();
+    draw_order_survey_checks::CheckPlantsAreMovedBehindTheGround();
     grass_wind_checks::CheckGrassWind();
     client_map_checks::CheckCurrentMapFollowsTheFarClipSetter();
     client_glue_checks::CheckLoginAndLoadingScreensFollowTheClientState();

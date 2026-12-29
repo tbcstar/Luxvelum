@@ -171,6 +171,8 @@ public:
         m_water.ReleaseDefaultPool();
     }
     const WaterRenderer& Water() const { return m_water; }
+    void StartWaterFrame() { m_water.StartFrame(); }
+    bool KeepWaterGroundDepth() { return FogActive() && m_water.KeepGroundDepth(m_real, Depth()); }
     bool Grade(const D3DVIEWPORT9& world, const float* curve, const GradingPass& pass, const char** skip);
     bool GradeBackBuffer(const float* curve, const GradingPass& pass, const char** skip);
     void ReleaseGrading() { m_grading.ReleaseDefaultPool(); }
@@ -1572,6 +1574,22 @@ void ForgetGodRaySourceBeforeTheCharacter(FogDevice* device)
 {
     if (device)
         device->ForgetGodRaySourceBeforeTheCharacter();
+}
+
+void StartWaterFrame(FogDevice* device)
+{
+    if (device)
+        device->StartWaterFrame();
+}
+
+bool WaterWantsGroundDepth(FogDevice* device)
+{
+    return device && device->Water().WantsGroundDepth();
+}
+
+bool KeepWaterGroundDepth(FogDevice* device)
+{
+    return device && device->KeepWaterGroundDepth();
 }
 
 StockFogFit LastStockFogFit(FogDevice* device)

@@ -193,6 +193,8 @@ add_library(Luxvelum SHARED
     src/water_contacts.cpp
     src/water_data.cpp
     src/water_fft.cpp
+    src/water_flow.cpp
+    src/water_regions.cpp
     src/water_renderer.cpp
     src/water_ripples.cpp
     src/water_spectrum.cpp
@@ -216,6 +218,8 @@ add_executable(vfog_harness tests/harness.cpp src/celestial_occlusion.cpp src/ch
                src/light_on_screen.cpp src/local_light_stabiliser.cpp src/fog_data.cpp src/fog_model.cpp
                src/gpu_timing.cpp src/install_paths.cpp src/log.cpp src/noise_volume.cpp src/transparent_fog.cpp
                src/water_contacts.cpp src/water_data.cpp src/water_spectrum.cpp src/water_fft.cpp
+               src/water_flow.cpp
+               src/water_regions.cpp
                src/water_ripples.cpp src/status_log.cpp src/zone_halo.cpp src/client_light_bands.cpp
                src/fog_data_choice.cpp src/dxvk_vendor.cpp src/vertex_shader_survey.cpp
                src/draw_order_survey.cpp src/character_last.cpp
@@ -229,7 +233,8 @@ add_custom_target(luxvelum_runtime_files ALL
             $<TARGET_FILE_DIR:Luxvelum>/WTF
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/data/fogdata.bin
             ${CMAKE_CURRENT_SOURCE_DIR}/data/fogdata-without-darker-nights.bin
-            ${CMAKE_CURRENT_SOURCE_DIR}/data/waterdata.bin ${CMAKE_CURRENT_SOURCE_DIR}/data/zones.ini
+            ${CMAKE_CURRENT_SOURCE_DIR}/data/waterdata.bin ${CMAKE_CURRENT_SOURCE_DIR}/data/waterflow.bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/data/watertypes.bin ${CMAKE_CURRENT_SOURCE_DIR}/data/zones.ini
             $<TARGET_FILE_DIR:Luxvelum>/Data/Luxvelum
     COMMENT "Copying Luxvelum.ini into WTF and the fog, water and zone data into Data/Luxvelum beside Luxvelum.dll"
     VERBATIM)

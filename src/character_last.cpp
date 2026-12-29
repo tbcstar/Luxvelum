@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace
@@ -32,11 +33,26 @@ const ClientCodeGuard kOpaqueListLayout[] = {
      {0x8B, 0x46, 0x48, 0x85, 0xC0, 0x74, 0x0E, 0xF6, 0x40, 0x04, 0x01, 0x75, 0x08}},
 };
 
+const ClientCodeGuard kOpaqueMaterialLayout[] = {
+    {"plain element batch read", 0x008203D8, 6, {0x8B, 0x46, 0x50, 0x8B, 0x50, 0x28}},
+    {"plain element material read", 0x008203ED, 13,
+     {0x0F, 0xB7, 0x4A, 0x0A, 0x8B, 0x56, 0x48, 0x8B, 0x52, 0x74, 0x8D, 0x0C, 0x8A}},
+    {"instanced element batch read", 0x00820B09, 6, {0x8B, 0x46, 0x50, 0x8B, 0x50, 0x28}},
+    {"instanced element material read", 0x00820B1E, 13,
+     {0x0F, 0xB7, 0x4A, 0x0A, 0x8B, 0x56, 0x48, 0x8B, 0x52, 0x74, 0x8D, 0x0C, 0x8A}},
+    {"lit element material read", 0x00820764, 9, {0x8B, 0xCA, 0x0F, 0xB7, 0x51, 0x0A, 0x8B, 0x48, 0x74}},
+    {"opaque or alpha key blend mode test", 0x00822733, 6, {0x66, 0x83, 0x78, 0x02, 0x01, 0x77}},
+    {"M2 model shared data read", 0x00823A20, 6, {0x8B, 0x50, 0x2C, 0x89, 0x56, 0x68}},
+    {"M2 model header read", 0x00823A5A, 9, {0x8B, 0x88, 0x50, 0x01, 0x00, 0x00, 0x89, 0x4E, 0x48}},
+};
+
+using ElementMark = bool OpaqueElement::*;
+
 struct ElementUnit
 {
     uint32_t first;
     uint32_t end;
-    bool character;
+    bool apart;
     bool merging;
 };
 
@@ -50,7 +66,8 @@ bool Merging(const OpaqueElement& e)
     return e.drawn && e.type == kMergingElement;
 }
 
-CharacterLastRefusal GroupIntoUnits(const OpaqueElement* elements, uint32_t count, std::vector<ElementUnit>& units)
+CharacterLastRefusal GroupIntoUnits(const OpaqueElement* elements, uint32_t count, ElementMark apart,
+                                    std::vector<ElementUnit>& units)
 {
     units.clear();
     for (uint32_t i = 0; i < count;)
@@ -61,20 +78,20 @@ CharacterLastRefusal GroupIntoUnits(const OpaqueElement* elements, uint32_t coun
             return CharacterLastRefusal::SplitGroup;
         const uint32_t end = size < count - i ? i + size : count;
         for (uint32_t m = i + 1; m < end; ++m)
-            if (elements[m].character != e.character)
+            if (elements[m].*apart != e.*apart)
                 return CharacterLastRefusal::SplitGroup;
-        units.push_back({i, end, e.character, Merging(e)});
+        units.push_back({i, end, e.*apart, Merging(e)});
         i = end;
     }
     return CharacterLastRefusal::None;
 }
 
-bool MergingNeighboursMeet(const std::vector<ElementUnit>& units, bool character)
+bool MergingNeighboursMeet(const std::vector<ElementUnit>& units, bool apart)
 {
     int previous = -1;
     for (int k = 0; k < static_cast<int>(units.size()); ++k)
     {
-        if (units[k].character != character)
+        if (units[k].apart != apart)
             continue;
         if (previous >= 0 && previous != k - 1 && units[previous].merging && units[k].merging)
             return true;
@@ -83,10 +100,10 @@ bool MergingNeighboursMeet(const std::vector<ElementUnit>& units, bool character
     return false;
 }
 
-bool MergingNeighbourAcrossTheCharacter(const std::vector<ElementUnit>& units)
+bool MergingNeighbourAcrossTheSplit(const std::vector<ElementUnit>& units)
 {
     for (size_t k = 1; k < units.size(); ++k)
-        if (units[k].character != units[k - 1].character && units[k].merging && units[k - 1].merging)
+        if (units[k].apart != units[k - 1].apart && units[k].merging && units[k - 1].merging)
             return true;
     return false;
 }
@@ -142,31 +159,83 @@ bool ReadModelRootAndPlace(uintptr_t model, uintptr_t& root, int& hops, float* w
         return false;
     }
 }
+
+CharacterLastRefusal SplitApart(const OpaqueElement* inListOrder, const uint32_t* indices, uint32_t count,
+                                ElementMark apart, std::vector<uint32_t>& others, std::vector<uint32_t>& moved)
+{
+    others.clear();
+    moved.clear();
+    std::vector<ElementUnit> units;
+    const CharacterLastRefusal grouping = GroupIntoUnits(inListOrder, count, apart, units);
+    if (grouping != CharacterLastRefusal::None)
+        return grouping;
+    bool any = false;
+    for (const ElementUnit& u : units)
+        any = any || u.apart;
+    if (!any)
+        return CharacterLastRefusal::NoCharacterElements;
+    if (MergingNeighbourAcrossTheSplit(units) || MergingNeighboursMeet(units, false) ||
+        MergingNeighboursMeet(units, true))
+        return CharacterLastRefusal::MergingNeighbour;
+    for (const ElementUnit& u : units)
+    {
+        std::vector<uint32_t>& destination = u.apart ? moved : others;
+        destination.insert(destination.end(), indices + u.first, indices + u.end);
+    }
+    return CharacterLastRefusal::None;
+}
+
+bool DrawsACutout(uintptr_t element, uint32_t type, uintptr_t model)
+{
+    if (type > kLastElementTypeWithABatch || !model)
+        return false;
+    __try
+    {
+        const uintptr_t batch = ReadAt<uintptr_t>(element + kOpaqueElementBatch);
+        const uintptr_t shared = ReadAt<uintptr_t>(model + kM2ModelShared);
+        const uintptr_t header = ReadAt<uintptr_t>(shared + kM2SharedHeader);
+        const uintptr_t materials = ReadAt<uintptr_t>(header + kM2HeaderMaterials);
+        const uintptr_t material = materials + ReadAt<uint16_t>(batch + kM2BatchMaterialIndex) * kM2MaterialStride;
+        return ReadAt<uint16_t>(material + kM2MaterialBlendMode) == kAlphaKeyBlendMode;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+void ShareTheFirstMaterialInGroups(std::vector<OpaqueElement>& elements)
+{
+    for (size_t i = 0; i < elements.size();)
+    {
+        const size_t size = Instanced(elements[i]) && elements[i].groupSize ? elements[i].groupSize : 1;
+        const size_t end = std::min(elements.size(), i + size);
+        for (size_t member = i + 1; member < end; ++member)
+            elements[member].cutout = elements[i].cutout;
+        i = end;
+    }
+}
 }
 
 CharacterLastRefusal SplitCharacterLast(const OpaqueElement* inListOrder, const uint32_t* indices, uint32_t count,
                                         std::vector<uint32_t>& others, std::vector<uint32_t>& character)
 {
-    others.clear();
-    character.clear();
-    std::vector<ElementUnit> units;
-    const CharacterLastRefusal grouping = GroupIntoUnits(inListOrder, count, units);
-    if (grouping != CharacterLastRefusal::None)
-        return grouping;
-    bool anyCharacter = false;
-    for (const ElementUnit& u : units)
-        anyCharacter = anyCharacter || u.character;
-    if (!anyCharacter)
-        return CharacterLastRefusal::NoCharacterElements;
-    if (MergingNeighbourAcrossTheCharacter(units) || MergingNeighboursMeet(units, false) ||
-        MergingNeighboursMeet(units, true))
-        return CharacterLastRefusal::MergingNeighbour;
-    for (const ElementUnit& u : units)
-    {
-        std::vector<uint32_t>& destination = u.character ? character : others;
-        destination.insert(destination.end(), indices + u.first, indices + u.end);
-    }
-    return CharacterLastRefusal::None;
+    return SplitApart(inListOrder, indices, count, &OpaqueElement::character, others, character);
+}
+
+CharacterLastRefusal SplitCutoutsLast(const OpaqueElement* inListOrder, const uint32_t* indices, uint32_t count,
+                                      std::vector<uint32_t>& solids, std::vector<uint32_t>& cutouts)
+{
+    return SplitApart(inListOrder, indices, count, &OpaqueElement::cutout, solids, cutouts);
+}
+
+std::vector<OpaqueElement> WithoutTheCharacter(const std::vector<OpaqueElement>& elements)
+{
+    std::vector<OpaqueElement> others;
+    for (const OpaqueElement& element : elements)
+        if (!element.character)
+            others.push_back(element);
+    return others;
 }
 
 const char* DescribeCharacterLastRefusal(CharacterLastRefusal refusal)
@@ -228,7 +297,7 @@ CharacterModelKind CharacterModels::Classify(uintptr_t model) const
 }
 
 bool DescribeOpaqueList(const void* elements, const uint32_t* indices, uint32_t count, CharacterModels& models,
-                        std::vector<OpaqueElement>& out)
+                        bool readsMaterials, std::vector<OpaqueElement>& out)
 {
     out.resize(count);
     const uintptr_t base = reinterpret_cast<uintptr_t>(elements);
@@ -242,8 +311,11 @@ bool DescribeOpaqueList(const void* elements, const uint32_t* indices, uint32_t 
             return false;
         const bool drawn = type == kInstancedElement || type == kMergingElement ||
                            (modelFlags & kM2ModelLeftOutOfTheList) == 0;
-        out[i] = {type, groupSize, drawn, models.KindOf(model) != CharacterModelKind::Other};
+        const bool cutout =
+            readsMaterials && drawn && DrawsACutout(base + kOpaqueElementStride * indices[i], type, model);
+        out[i] = {type, groupSize, drawn, models.KindOf(model) != CharacterModelKind::Other, cutout};
     }
+    ShareTheFirstMaterialInGroups(out);
     return true;
 }
 
@@ -252,6 +324,14 @@ namespace engine
 bool OpaqueListLayoutMatches(const ClientCodeView& code)
 {
     for (const ClientCodeGuard& guard : kOpaqueListLayout)
+        if (!ClientGuardMatches(code, guard))
+            return false;
+    return true;
+}
+
+bool OpaqueMaterialLayoutMatches(const ClientCodeView& code)
+{
+    for (const ClientCodeGuard& guard : kOpaqueMaterialLayout)
         if (!ClientGuardMatches(code, guard))
             return false;
     return true;

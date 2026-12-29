@@ -85,7 +85,7 @@ const FloatSetting kLookFloatSettings[] = {
 
 const IntSetting kWaterIntSettings[] = {
     {"WaterQuality", &Config::waterQuality, 1, 3},
-    {"WaterDebugView", &Config::waterDebugView, 0, 6},
+    {"WaterDebugView", &Config::waterDebugView, 0, 7},
 };
 
 const FloatSetting kFloatSettings[] = {
@@ -128,6 +128,7 @@ const FloatSetting kWaterFloatSettings[] = {
     {"WaterWaves", &Config::waterWaves, 0.0f, 2.0f},
     {"WaterWind", &Config::waterWind, 0.5f, 10.0f},
     {"WaterFoam", &Config::waterFoam, 0.0f, 2.0f},
+    {"WaterRiverFoam", &Config::waterRiverFoam, 0.0f, 4.0f},
     {"WaterReflections", &Config::waterReflections, 0.0f, 2.0f},
     {"WaterReflectionWaviness", &Config::waterReflectionWaviness, 0.0f, 1.0f},
     {"WaterSpecular", &Config::waterSpecular, 0.0f, 4.0f},
@@ -135,8 +136,10 @@ const FloatSetting kWaterFloatSettings[] = {
     {"WaterGlintWidth", &Config::waterGlintWidth, 0.0f, 10.0f},
     {"WaterClarity", &Config::waterClarity, 0.25f, 4.0f},
     {"WaterZoneColors", &Config::waterZoneColors, 0.0f, 1.0f},
+    {"WaterFlow", &Config::waterFlow, 0.0f, 2.0f},
     {"WaterRipples", &Config::waterRipples, 0.0f, 2.0f},
-    {"UnderwaterLight", &Config::underwaterLight, 0.0f, 8.0f},
+    {"UnderwaterDensity", &Config::underwaterDensity, 0.0f, 4.0f},
+    {"UnderwaterBrightness", &Config::underwaterBrightness, 0.0f, 4.0f},
     {"UnderwaterSun", &Config::underwaterSun, 0.0f, 4.0f},
 };
 
@@ -153,6 +156,7 @@ const BoolSetting kBoolSettings[] = {
 const BoolSetting kWaterBoolSettings[] = {
     {"WaterClientSplashes", &Config::waterClientSplashes},
     {"UnderwaterMedium", &Config::underwaterMedium},
+    {"UnderwaterBlur", &Config::underwaterBlur},
 };
 
 const BoolSetting kLookBoolSettings[] = {

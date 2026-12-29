@@ -70,12 +70,13 @@ bool LookNeeded(const Config& cfg)
     return cfg.colorGrading > 0.0f;
 }
 
-ForeverLook ResolveForeverLook(const Config& cfg)
+ForeverLook ResolveForeverLook(const Config& cfg, bool underWater)
 {
     ForeverLook look;
     engine::ClassicLightInputs light;
     if (!GlobalFogData().Loaded() || !engine::ReadClassicLightInputs(light))
         return look;
+    light.lightParams.underWater = underWater;
     AuthoredFog fog = {};
     const int lightMap = UsesFogData(cfg, PlaceOf(light.mapId, light.camPos)) ? light.mapId : kNoClassicLightMap;
     GlobalFogData().Resolve(lightMap, light.camPos, light.dayFraction, light.lightParams, fog);
@@ -92,7 +93,7 @@ ForeverLookFrame GameForeverLookFrame(const Config& cfg)
     frame.effects = engine::ReadScreenEffects();
     frame.cameraInLiquid = engine::CameraInLiquid();
     if (LookNeeded(cfg))
-        frame.look = ResolveForeverLook(cfg);
+        frame.look = ResolveForeverLook(cfg, frame.cameraInLiquid && cfg.underwaterMedium);
     return frame;
 }
 
@@ -119,6 +120,7 @@ FrameRead g_frameRead;
 FogDevice* g_gradingDevice = nullptr;
 bool g_testOnGlueScreens = false;
 bool g_worldGradedSincePresent = false;
+bool g_underwaterBlurDropLogged = false;
 ForeverLookStatus g_status;
 StatusLog g_gradingLog;
 unsigned g_frames = 0;
@@ -136,6 +138,25 @@ void ReadDeliveredGlow(const ForeverLookFrame& frame)
     if (!g_glowAvailable || g_glowFailed || !engine::FindGlowCompositePasses(frame.effects, passes))
         return;
     g_glow.delivered = engine::ReadGlowByte(passes.pass[0], g_glow.deliveredByte);
+}
+
+bool DropsUnderwaterBlur(const ForeverLookFrame& frame, const Config& cfg)
+{
+    return frame.cameraInLiquid && cfg.underwaterMedium && !cfg.underwaterBlur;
+}
+
+void DropTheClientsUnderwaterBlur(const ForeverLookFrame& frame)
+{
+    engine::GlowCompositePasses passes;
+    if (!g_glowAvailable || g_glowFailed || !DropsUnderwaterBlur(frame, GlobalConfig().Get()) ||
+        !engine::FindGlowCompositePasses(frame.effects, passes))
+        return;
+    bool dropped = false;
+    for (uintptr_t pass : passes.pass)
+        dropped = engine::DropUnderwaterBlur(pass) || dropped;
+    if (dropped && !g_underwaterBlurDropLogged)
+        VF_LOG_INFO("under water: the client's screen blur is left out (UnderwaterBlur=0)");
+    g_underwaterBlurDropLogged = g_underwaterBlurDropLogged || dropped;
 }
 
 void RecordGlowStatus()
@@ -175,7 +196,7 @@ GradingFrame CurveGrading(const ForeverLookFrame& frame, const Config& cfg, bool
         return NotGraded(GradingState::Off, kGradingOff);
     if (frame.effects.death && frame.effects.current == frame.effects.death)
         return NotGraded(GradingState::Idle, kGhostEffect);
-    if (frame.cameraInLiquid)
+    if (frame.cameraInLiquid && !cfg.underwaterMedium)
         return NotGraded(GradingState::Idle, kCameraUnderWater);
     if (!worldViewportRead)
         return NotGraded(GradingState::Skipped, kNoWorldViewport);
@@ -371,6 +392,7 @@ void ReadDeliveredGlowGuarded(const ForeverLookFrame& frame)
     __try
     {
         ReadDeliveredGlow(frame);
+        DropTheClientsUnderwaterBlur(frame);
         RecordGlowStatus();
     }
     __except (ForeverLookFilter(GetExceptionCode(), "the glow byte read"))

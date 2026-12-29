@@ -79,4 +79,43 @@ void CheckTheOwnCharacterIsMovedToTheEndOfTheOpaqueList()
           "the opaque list stays as the client built it when an instanced group mixes the character with other "
           "models, when merging elements would meet or touch the character's, and when the character is absent");
 }
+
+OpaqueElement CutoutElement(uint32_t type, bool character, uint32_t groupSize = 1)
+{
+    OpaqueElement element = Element(type, character, groupSize);
+    element.cutout = true;
+    return element;
+}
+
+void CheckPlantsAreMovedBehindTheGround()
+{
+    const std::vector<OpaqueElement> list = {Element(0, false),       CutoutElement(1, true), CutoutElement(0, false),
+                                             CutoutElement(2, false, 2), CutoutElement(2, false), Element(1, true),
+                                             Element(4, false)};
+    const uint32_t indices[] = {20, 21, 22, 23, 24, 25, 26};
+    std::vector<uint32_t> others;
+    std::vector<uint32_t> character;
+    std::vector<uint32_t> solids;
+    std::vector<uint32_t> cutouts;
+    const CharacterLastRefusal moved = SplitCharacterLast(list.data(), indices, 7, others, character);
+    const std::vector<OpaqueElement> remaining = WithoutTheCharacter(list);
+    const CharacterLastRefusal apart = SplitCutoutsLast(remaining.data(), others.data(),
+                                                        static_cast<uint32_t>(others.size()), solids, cutouts);
+    const std::vector<uint32_t> expectedSolids = {20, 26};
+    const std::vector<uint32_t> expectedCutouts = {22, 23, 24};
+    const std::vector<uint32_t> expectedCharacter = {21, 25};
+    Check(moved == CharacterLastRefusal::None && apart == CharacterLastRefusal::None &&
+              remaining.size() == others.size() && solids == expectedSolids && cutouts == expectedCutouts &&
+              character == expectedCharacter,
+          "the opaque list is drawn as solid models, then cut-out ones such as plants, then the own character with its "
+          "own cut-outs, each in the client's order");
+
+    const OpaqueElement merging[] = {Element(4, false), CutoutElement(0, false), Element(4, false)};
+    const CharacterLastRefusal meeting = SplitCutoutsLast(merging, indices, 3, solids, cutouts);
+    const OpaqueElement bare[] = {Element(0, false), Element(1, false)};
+    const CharacterLastRefusal none = SplitCutoutsLast(bare, indices, 2, solids, cutouts);
+    Check(meeting == CharacterLastRefusal::MergingNeighbour && none == CharacterLastRefusal::NoCharacterElements,
+          "cut-out models stay in place when merging elements would meet without them, and a list without any stays "
+          "whole");
+}
 }

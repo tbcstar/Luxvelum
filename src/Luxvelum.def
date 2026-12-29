@@ -25,6 +25,8 @@ EXPORTS
     vf_test_water_underwater
     vf_test_water_untag
     vf_test_water_end
+    vf_test_water_start_frame
+    vf_test_water_keep_ground_depth
     vf_test_set_water_seconds
     vf_test_disable_wave_simulation
     vf_test_force_packed_water_depth

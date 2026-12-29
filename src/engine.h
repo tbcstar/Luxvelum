@@ -66,6 +66,8 @@ constexpr uintptr_t kOpaqueM2PassSite = 0x004F911D;
 constexpr uintptr_t kOpaqueM2PassTarget = 0x00823CB0;
 constexpr uintptr_t kLiquidSurfaceSite = 0x004F9170;
 constexpr uintptr_t kLiquidSurfaceTarget = 0x0077F020;
+constexpr uintptr_t kUnderwaterWeatherSite = 0x004F91AB;
+constexpr uintptr_t kWeatherDrawTarget = 0x0077F030;
 constexpr uintptr_t kWorldTextDrawSite = 0x007E5818;
 constexpr uintptr_t kWorldTextDrawTarget = 0x006BCE40;
 constexpr uintptr_t kScreenEffectsSite = 0x004F9281;
@@ -134,6 +136,7 @@ bool GradingPlacementMatches();
 int ForeverLookGuardRanges(CodeRange* out, int capacity);
 bool FindGlowCompositePasses(const ScreenEffects& effects, GlowCompositePasses& out);
 bool ReadGlowByte(uintptr_t pass, uint8_t& value);
+bool DropUnderwaterBlur(uintptr_t pass);
 bool ReadClassicLightInputs(ClassicLightInputs& out);
 
 constexpr int kDayNightFogGroupCount = 2;

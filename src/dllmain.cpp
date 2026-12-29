@@ -18,6 +18,8 @@
 #include "renderer.h"
 #include "transparent_fog.h"
 #include "water_data.h"
+#include "water_flow.h"
+#include "water_regions.h"
 #include "water_renderer.h"
 
 #include <windows.h>
@@ -117,10 +119,15 @@ void Attach(HMODULE module)
         PrepareAuthoredNoise();
         InstallTransparentFogHooks();
         InstallCharacterLastHooks();
+        InstallUnderwaterWeatherHook();
         EnableForeverLookOnHookedClient();
     }
     if (engineHooks && InstallWaterHooks())
+    {
         GlobalWaterData().Load(paths.waterData);
+        GlobalWaterFlow().Load(paths.waterFlow);
+        GlobalWaterRegions().Load(paths.waterRegions);
+    }
     InstallFarClipHooks();
 }
 
@@ -297,6 +304,16 @@ extern "C" int __cdecl vf_test_water_end(const char** skipReason)
     if (skipReason)
         *skipReason = end.skipReason;
     return end.shaded ? 1 : 0;
+}
+
+extern "C" void __cdecl vf_test_water_start_frame()
+{
+    StartWaterFrame(LatestFogDevice());
+}
+
+extern "C" int __cdecl vf_test_water_keep_ground_depth()
+{
+    return KeepWaterGroundDepth(LatestFogDevice()) ? 1 : 0;
 }
 
 extern "C" void __cdecl vf_test_set_water_seconds(double seconds)
